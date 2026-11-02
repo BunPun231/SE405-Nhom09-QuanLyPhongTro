@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/services/report_service.dart';
+import '../../widgets/tap_area.dart';
 
 // ─── Label Maps (mirror AuditLogPage.tsx) ────────────────────────────────────
 const _actionLabels = {
@@ -273,7 +274,8 @@ class _ManagerAuditLogScreenState extends State<ManagerAuditLogScreen> {
     ]),
   );
 
-  Widget _pageBtn(String label, bool enabled, VoidCallback onTap) => GestureDetector(
+  Widget _pageBtn(String label, bool enabled, VoidCallback onTap) => TapArea(
+    borderRadius: BorderRadius.circular(10),
     onTap: enabled ? onTap : null,
     child: Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
