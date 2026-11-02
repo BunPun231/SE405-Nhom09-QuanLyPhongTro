@@ -39,9 +39,18 @@ class MobileBottomNav extends StatelessWidget {
   Widget _buildNavItem(BuildContext context, _NavItem item) {
     final isActive = currentPage == item.id;
 
+    final badgeCount = item.badge ?? 0;
     return Flexible(
-      child: GestureDetector(
+      child: Semantics(
+        button: true,
+        selected: isActive,
+        label: badgeCount > 0 ? '${item.label}, $badgeCount mục mới' : item.label,
+        excludeSemantics: true,
+        child: Material(
+        color: Colors.transparent,
+        child: InkWell(
         onTap: () => onNavigate(item.id),
+        borderRadius: BorderRadius.circular(12),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 200),
           padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 10),
@@ -91,6 +100,8 @@ class MobileBottomNav extends StatelessWidget {
             ],
           ),
         ),
+        ),
+        ),
       ),
     );
   }
@@ -113,7 +124,7 @@ class MobileBottomNav extends StatelessWidget {
         ];
       case UserRole.technician:
         return [
-          _NavItem('tasks', 'Công việc', Icons.assignment_rounded, badge: 3),
+          _NavItem('tasks', 'Công việc', Icons.assignment_rounded),
           _NavItem('equipment', 'Thiết bị', Icons.memory_rounded),
           _NavItem('profile', 'Tài khoản', Icons.person_rounded),
         ];
@@ -133,5 +144,7 @@ class _NavItem {
   final String label;
   final IconData icon;
   final int? badge;
+  // Số đếm sẽ được truyền khi có dữ liệu thật (trước đây gắn cứng 3).
+  // ignore: unused_element_parameter
   _NavItem(this.id, this.label, this.icon, {this.badge});
 }
