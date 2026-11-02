@@ -14,10 +14,10 @@ class MobileHeader extends StatefulWidget {
   const MobileHeader({
     Key? key,
     required this.currentRole,
-    this.userName = 'Nguyễn Văn Quyền',
+    this.userName = 'Người dùng',
     required this.onOpenMenu,
     required this.onOpenNotifications,
-    this.unreadCount = 3,
+    this.unreadCount = 0,
     this.selectedBuilding = '',
   }) : super(key: key);
 
@@ -58,9 +58,9 @@ class _MobileHeaderState extends State<MobileHeader> {
       case UserRole.manager:
         return 'Chủ trọ / Quản lý';
       case UserRole.tenant:
-        return 'Phòng P205 - Khách thuê';
+        return 'Khách thuê';
       case UserRole.technician:
-        return 'Kỹ thuật viên điện nước';
+        return 'Kỹ thuật viên';
       case UserRole.admin:
         return 'Quản trị viên Hệ thống';
     }
@@ -91,21 +91,14 @@ class _MobileHeaderState extends State<MobileHeader> {
                 child: Row(
                   children: [
                     // Menu Button
-                    GestureDetector(
-                      onTap: widget.onOpenMenu,
-                      child: Container(
-                        width: 36, height: 36,
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          border: Border.all(color: AppColors.borderLight),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: const Icon(Icons.menu_rounded, size: 18, color: AppColors.textPrimaryLight),
-                      ),
+                    _HeaderIconButton(
+                      icon: Icons.menu_rounded,
+                      tooltip: 'Mở menu',
+                      onPressed: widget.onOpenMenu,
                     ),
-                    const SizedBox(width: 10),
-                    // Avatar
-                    Stack(
+                    const SizedBox(width: 4),
+                    // Avatar (trang trí, tên đã được đọc ở cột bên cạnh)
+                    ExcludeSemantics(child: Stack(
                       children: [
                         Container(
                           width: 38, height: 38,
@@ -131,7 +124,7 @@ class _MobileHeaderState extends State<MobileHeader> {
                           ),
                         ),
                       ],
-                    ),
+                    )),
                     const SizedBox(width: 10),
                     // Name & Role
                     Expanded(
@@ -149,29 +142,29 @@ class _MobileHeaderState extends State<MobileHeader> {
                     ),
 
                     // Bell Button
-                    GestureDetector(
-                      onTap: widget.onOpenNotifications,
-                      child: Stack(
-                        children: [
-                          Container(
-                            width: 36, height: 36,
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              border: Border.all(color: AppColors.borderLight),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: const Icon(Icons.notifications_none_rounded, size: 18, color: AppColors.textPrimaryLight),
-                          ),
-                          if (widget.unreadCount > 0)
-                            Positioned(
-                              top: 6, right: 6,
-                              child: Container(
+                    Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        _HeaderIconButton(
+                          icon: Icons.notifications_none_rounded,
+                          tooltip: widget.unreadCount > 0
+                              ? 'Thông báo, ${widget.unreadCount} chưa đọc'
+                              : 'Thông báo',
+                          onPressed: widget.onOpenNotifications,
+                        ),
+                        if (widget.unreadCount > 0)
+                          const Positioned(
+                            top: 12, right: 12,
+                            child: IgnorePointer(
+                              child: SizedBox(
                                 width: 8, height: 8,
-                                decoration: const BoxDecoration(color: AppColors.danger, shape: BoxShape.circle),
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(color: AppColors.danger, shape: BoxShape.circle),
+                                ),
                               ),
                             ),
-                        ],
-                      ),
+                          ),
+                      ],
                     ),
                   ],
                 ),
@@ -202,9 +195,10 @@ class _MobileHeaderState extends State<MobileHeader> {
                               hintStyle: const TextStyle(fontSize: 12, color: AppColors.textSecondaryLight),
                               prefixIcon: const Icon(Icons.search_rounded, size: 16, color: AppColors.textSecondaryLight),
                               suffixIcon: _searchQuery.isNotEmpty
-                                  ? GestureDetector(
-                                      onTap: () { _searchController.clear(); setState(() => _searchQuery = ''); },
-                                      child: const Icon(Icons.close_rounded, size: 14, color: AppColors.textSecondaryLight),
+                                  ? IconButton(
+                                      tooltip: 'Xóa nội dung tìm kiếm',
+                                      onPressed: () { _searchController.clear(); setState(() => _searchQuery = ''); },
+                                      icon: const Icon(Icons.close_rounded, size: 14, color: AppColors.textSecondaryLight),
                                     )
                                   : null,
                               border: InputBorder.none,
@@ -215,9 +209,10 @@ class _MobileHeaderState extends State<MobileHeader> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      GestureDetector(
-                        onTap: () => setState(() { _showSearch = false; _searchQuery = ''; _searchController.clear(); }),
-                        child: const Text('Hủy', style: TextStyle(fontSize: 12, color: AppColors.textSecondaryLight, fontWeight: FontWeight.w500)),
+                      TextButton(
+                        onPressed: () => setState(() { _showSearch = false; _searchQuery = ''; _searchController.clear(); }),
+                        style: TextButton.styleFrom(foregroundColor: AppColors.textSecondaryLight),
+                        child: const Text('Hủy', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500)),
                       ),
                     ],
                   ),
@@ -225,6 +220,34 @@ class _MobileHeaderState extends State<MobileHeader> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Nút biểu tượng trong header: giữ hình 36×36 viền mảnh như thiết kế,
+/// nhưng có vùng chạm 48dp, hiệu ứng chạm và nhãn cho TalkBack.
+class _HeaderIconButton extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onPressed;
+
+  const _HeaderIconButton({required this.icon, required this.tooltip, required this.onPressed});
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      icon: Icon(icon, size: 18, color: AppColors.textPrimaryLight),
+      style: IconButton.styleFrom(
+        backgroundColor: Colors.white,
+        fixedSize: const Size(36, 36),
+        minimumSize: const Size(36, 36),
+        padding: EdgeInsets.zero,
+        tapTargetSize: MaterialTapTargetSize.padded,
+        side: const BorderSide(color: AppColors.borderLight),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
     );
   }

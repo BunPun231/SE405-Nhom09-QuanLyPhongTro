@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/services/report_service.dart';
 import '../../../core/services/motel_service.dart';
+import '../../widgets/tap_area.dart';
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 String _fmt(double v) => v.toStringAsFixed(0).replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]}.');
@@ -166,7 +167,9 @@ class _ManagerReportsScreenState extends State<ManagerReportsScreen> {
 
   Widget _tabBtn(_ReportTab tab, IconData icon, String label) {
     final active = _tab == tab;
-    return Expanded(child: GestureDetector(
+    return Expanded(child: TapArea(
+      selected: active,
+      borderRadius: BorderRadius.circular(10),
       onTap: () { setState(() => _tab = tab); _fetchData(); },
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),

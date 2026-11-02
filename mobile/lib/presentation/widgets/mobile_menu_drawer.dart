@@ -104,9 +104,13 @@ class MobileMenuDrawer extends StatelessWidget {
     return Stack(
       children: [
         // Backdrop
-        GestureDetector(
-          onTap: onClose,
-          child: Container(color: Colors.black.withValues(alpha: 0.5)),
+        Semantics(
+          button: true,
+          label: 'Đóng menu',
+          child: GestureDetector(
+            onTap: onClose,
+            child: Container(color: Colors.black.withValues(alpha: 0.5)),
+          ),
         ),
         // Drawer panel
         Positioned(
@@ -137,16 +141,18 @@ class MobileMenuDrawer extends StatelessWidget {
                             const Text('Smart Room Rental', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                           ],
                         ),
-                        GestureDetector(
-                          onTap: onClose,
-                          child: Container(
-                            width: 32, height: 32,
-                            decoration: BoxDecoration(
-                              color: AppColors.backgroundLight,
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: AppColors.borderLight),
-                            ),
-                            child: const Icon(Icons.close_rounded, size: 16, color: AppColors.textSecondaryLight),
+                        IconButton(
+                          tooltip: 'Đóng menu',
+                          onPressed: onClose,
+                          icon: const Icon(Icons.close_rounded, size: 16, color: AppColors.textSecondaryLight),
+                          style: IconButton.styleFrom(
+                            backgroundColor: AppColors.backgroundLight,
+                            fixedSize: const Size(32, 32),
+                            minimumSize: const Size(32, 32),
+                            padding: EdgeInsets.zero,
+                            tapTargetSize: MaterialTapTargetSize.padded,
+                            side: const BorderSide(color: AppColors.borderLight),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                           ),
                         ),
                       ],
@@ -170,7 +176,10 @@ class MobileMenuDrawer extends StatelessWidget {
                             ),
                             ...section.items.map((item) {
                               final isActive = currentPage == item.id;
-                              return InkWell(
+                              return Semantics(
+                                selected: isActive,
+                                button: true,
+                                child: InkWell(
                                 onTap: () {
                                   onNavigate(item.id);
                                   onClose();
@@ -203,9 +212,10 @@ class MobileMenuDrawer extends StatelessWidget {
                                           ],
                                         ),
                                       ),
-                                      Icon(Icons.chevron_right_rounded, size: 16, color: isActive ? AppColors.primary : AppColors.textSecondaryLight),
+                                      ExcludeSemantics(child: Icon(Icons.chevron_right_rounded, size: 16, color: isActive ? AppColors.primary : AppColors.textSecondaryLight)),
                                     ],
                                   ),
+                                ),
                                 ),
                               );
                             }),
