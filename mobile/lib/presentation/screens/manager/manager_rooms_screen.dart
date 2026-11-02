@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/services/motel_service.dart';
+import '../../widgets/tap_area.dart';
 
 class ManagerRoomsScreen extends StatefulWidget {
   const ManagerRoomsScreen({Key? key}) : super(key: key);
@@ -1032,7 +1033,8 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
                     final isSelected = motel.id == _selectedMotel?.id;
                     return Padding(
                       padding: const EdgeInsets.only(right: 8),
-                      child: GestureDetector(
+                      child: TapArea(
+                        selected: isSelected,
                         onTap: () => _loadRoomsForMotel(motel),
                         child: AnimatedContainer(
                           duration: const Duration(milliseconds: 180),
@@ -1199,7 +1201,9 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
     final isSelected = _selectedFilter == value;
     return Padding(
       padding: const EdgeInsets.only(right: 8),
-      child: GestureDetector(
+      child: TapArea(
+        selected: isSelected,
+        borderRadius: BorderRadius.circular(20),
         onTap: () => setState(() => _selectedFilter = value),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),

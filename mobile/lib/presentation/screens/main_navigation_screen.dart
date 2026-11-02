@@ -58,11 +58,11 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   late String _currentPage;
   bool _isMenuOpen = false;
 
-  final List<NotificationItem> _notifications = [
-    NotificationItem(id: '1', title: 'Khách thuê P101 vừa thanh toán', desc: 'Tiền phòng tháng 10: 4.150.000đ qua VietQR', time: '5 phút trước'),
-    NotificationItem(id: '2', title: 'Phòng P205 báo sự cố mới', desc: 'Vòi nước chậu rửa rò rỉ mạnh', time: '30 phút trước'),
-    NotificationItem(id: '3', title: 'Hợp đồng phòng P102 sắp hết hạn', desc: 'Hết hạn vào 20/01/2027', time: '2 giờ trước', unread: false),
-  ];
+  /// Trang đã đi qua, để nút Back của Android quay lại thay vì thoát app.
+  final List<String> _pageHistory = [];
+
+  /// Chưa có API thông báo cho app: để trống, không hiển thị dữ liệu mẫu.
+  final List<NotificationItem> _notifications = [];
 
   @override
   void initState() {
@@ -97,7 +97,29 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       _showQuickActionSheet();
       return;
     }
-    setState(() => _currentPage = page);
+    if (page == _currentPage) return;
+    setState(() {
+      _pageHistory.remove(page);
+      _pageHistory.add(_currentPage);
+      _currentPage = page;
+    });
+  }
+
+  /// Back: đóng menu nếu đang mở, rồi quay lại trang trước; chỉ thoát app
+  /// khi đã ở trang mặc định của vai trò.
+  bool get _canExitOnBack =>
+      !_isMenuOpen && _pageHistory.isEmpty && _currentPage == _defaultPageForRole(_currentRole);
+
+  void _handleBack() {
+    setState(() {
+      if (_isMenuOpen) {
+        _isMenuOpen = false;
+      } else if (_pageHistory.isNotEmpty) {
+        _currentPage = _pageHistory.removeLast();
+      } else {
+        _currentPage = _defaultPageForRole(_currentRole);
+      }
+    });
   }
 
 
@@ -144,6 +166,15 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Text('Thông Báo Mới', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
           const Divider(),
+          if (_notifications.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 24),
+              child: Row(children: [
+                Icon(Icons.notifications_none_rounded, color: Color(0xFF64748B)),
+                SizedBox(width: 12),
+                Expanded(child: Text('Chưa có thông báo nào.', style: TextStyle(fontSize: 14, color: Color(0xFF64748B)))),
+              ]),
+            ),
           ..._notifications.map((n) => ListTile(
             contentPadding: EdgeInsets.zero,
             leading: CircleAvatar(
@@ -218,7 +249,12 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return PopScope(
+      canPop: _canExitOnBack,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _handleBack();
+      },
+      child: Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       body: Stack(
         children: [
@@ -267,6 +303,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                 : const SizedBox.shrink(),
           ),
         ],
+      ),
       ),
     );
   }
