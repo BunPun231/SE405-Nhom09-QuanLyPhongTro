@@ -61,6 +61,10 @@ class _GateAccessScanScreenState extends State<GateAccessScanScreen> {
       try {
         final camera = _cameraDescription;
         if (camera == null) return;
+        final rotation = FaceDetectorService.rotationForCamera(
+          camera,
+          controller.value.deviceOrientation,
+        );
         final inputImage = FaceDetectorService.fromCameraImage(
           image: image,
           camera: camera,
@@ -84,6 +88,8 @@ class _GateAccessScanScreenState extends State<GateAccessScanScreen> {
           final embedding = await FaceRecognitionService.extractEmbedding(
             cameraImage: image,
             faceBoundingBox: face.boundingBox,
+            face: face,
+            rotation: rotation,
           );
           final match = await FaceRecognitionService.recognizeFace(embedding);
           results.add(_FaceResult(face, match));

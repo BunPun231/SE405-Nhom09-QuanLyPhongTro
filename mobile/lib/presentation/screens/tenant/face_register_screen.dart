@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
 import 'package:camera/camera.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 import '../../../../core/services/face_detector_service.dart';
@@ -159,9 +161,17 @@ class _FaceRegisterScreenState extends State<FaceRegisterScreen> {
     );
     setState(() => _isProcessing = true);
     try {
+      final camera = _cameraDescription;
+      if (camera == null) throw StateError('Camera not initialized');
+      final rotation = FaceDetectorService.rotationForCamera(
+        camera,
+        _controller?.value.deviceOrientation ?? DeviceOrientation.portraitUp,
+      );
       final embedding = await FaceRecognitionService.extractEmbedding(
         cameraImage: cameraImage,
         faceBoundingBox: face.boundingBox,
+        face: face,
+        rotation: rotation,
       );
       await FaceRecognitionService.registerFace(
         userId: widget.userId,
