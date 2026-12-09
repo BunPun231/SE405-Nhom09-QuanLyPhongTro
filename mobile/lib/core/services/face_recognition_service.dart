@@ -18,8 +18,10 @@ class FaceRecognitionService {
   static const String MODEL_PATH = 'assets/models/ghostfacenet.tflite';
   static const int INPUT_SIZE = 112;
   static const int EMBEDDING_SIZE = 512;
-  static const double THRESHOLD = 0.42;
+  static const double THRESHOLD = 0.52;
   static Map<String, Map<String, dynamic>>? _registeredFacesCache;
+  static DateTime? _lastSyncTime;
+  static const _cacheTTL = Duration(seconds: 20);
   static Future<void>? _initialization;
 
   static Future<void> initialize() async {
@@ -179,6 +181,39 @@ class FaceRecognitionService {
     return embedding.map((v) => v / norm).toList();
   }
 
+  // Head pose and validation constants
+  static const double MAX_HEAD_YAW = 25.0;
+  static const double MIN_HEAD_PITCH = -10.0;
+  static const double MAX_HEAD_PITCH = 10.0;
+
+  static bool isValidHeadPose(Face face) {
+    final yaw = face.headEulerAngleY;
+    final pitch = face.headEulerAngleX;
+    if (yaw == null || pitch == null) return false;
+    final isYawOK = yaw.abs() <= MAX_HEAD_YAW;
+    final isPitchOK = pitch >= MIN_HEAD_PITCH && pitch <= MAX_HEAD_PITCH;
+    final hasEyes = face.landmarks[FaceLandmarkType.leftEye] != null &&
+                    face.landmarks[FaceLandmarkType.rightEye] != null;
+    return isYawOK && isPitchOK && hasEyes;
+  }
+
+  static List<double> averageEmbeddings(List<List<double>> embeddings) {
+    if (embeddings.isEmpty) throw ArgumentError('Empty embeddings list');
+    if (embeddings.length == 1) return embeddings.first;
+    final dim = embeddings.first.length;
+    final averaged = List<double>.filled(dim, 0.0);
+    for (final emb in embeddings) {
+      if (emb.length != dim) throw ArgumentError('Dimension mismatch');
+      for (int i = 0; i < dim; i++) {
+        averaged[i] += emb[i];
+      }
+    }
+    for (int i = 0; i < dim; i++) {
+      averaged[i] /= embeddings.length;
+    }
+    return normalizeEmbedding(averaged);
+  }
+
   static Future<void> clearLegacyEmbeddings() async {
     final prefs = await SharedPreferences.getInstance();
     final keys = prefs.getKeys().where((k) => k.startsWith('face_')).toList();
@@ -205,52 +240,15 @@ class FaceRecognitionService {
     final cameraData = params['cameraData'] as Map<String, dynamic>;
     final width = cameraData['width'] as int;
     final height = cameraData['height'] as int;
-    
-    final yPlane = cameraData['yPlane'] as Uint8List;
-    final yRowStride = cameraData['yRowStride'] as int;
-    final uPlane = cameraData['uPlane'] as Uint8List;
-    final uRowStride = cameraData['uRowStride'] as int;
-    final uPixelStride = cameraData['uPixelStride'] as int;
-    final vPlane = cameraData['vPlane'] as Uint8List;
-    final vRowStride = cameraData['vRowStride'] as int;
-    final vPixelStride = cameraData['vPixelStride'] as int;
-    
-    var rgbImage = _yuv420ToRgbImage(
-      width: width,
-      height: height,
-      yPlane: yPlane,
-      yRowStride: yRowStride,
-      uPlane: uPlane,
-      uRowStride: uRowStride,
-      uPixelStride: uPixelStride,
-      vPlane: vPlane,
-      vRowStride: vRowStride,
-      vPixelStride: vPixelStride,
-    );
-    
     final rotationIndex = params['rotation'] as int;
     final rotation = InputImageRotation.values[rotationIndex];
-    
-    switch (rotation) {
-      case InputImageRotation.rotation90deg:
-        rgbImage = img.copyRotate(rgbImage, angle: 90);
-        break;
-      case InputImageRotation.rotation180deg:
-        rgbImage = img.copyRotate(rgbImage, angle: 180);
-        break;
-      case InputImageRotation.rotation270deg:
-        rgbImage = img.copyRotate(rgbImage, angle: 270);
-        break;
-      case InputImageRotation.rotation0deg:
-        break;
-    }
-    
+
     final boundingBox = params['boundingBox'] as Map<String, dynamic>;
     final eyeLandmarks = params['eyeLandmarks'] as Map<String, double>?;
-    
+
     double centerX, centerY;
     double faceSize;
-    
+
     if (eyeLandmarks != null) {
       centerX = (eyeLandmarks['leftEyeX']! + eyeLandmarks['rightEyeX']!) / 2;
       centerY = (eyeLandmarks['leftEyeY']! + eyeLandmarks['rightEyeY']!) / 2;
@@ -266,10 +264,49 @@ class FaceRecognitionService {
       centerY = boxTop + boxHeight / 2;
       faceSize = max(boxWidth, boxHeight);
     }
+
+    final yuvRoi = _transformBoundingBoxToYUVSpace(
+      centerX, centerY, faceSize,
+      width, height,
+      rotation,
+    );
+
+    final yPlane = cameraData['yPlane'] as Uint8List;
+    final yRowStride = cameraData['yRowStride'] as int;
+    final uPlane = cameraData['uPlane'] as Uint8List;
+    final uRowStride = cameraData['uRowStride'] as int;
+    final uPixelStride = cameraData['uPixelStride'] as int;
+    final vPlane = cameraData['vPlane'] as Uint8List;
+    final vRowStride = cameraData['vRowStride'] as int;
+    final vPixelStride = cameraData['vPixelStride'] as int;
+
+    var rgbImage = _yuv420RoiToRgbImage(
+      yPlane: yPlane, yRowStride: yRowStride,
+      uPlane: uPlane, uRowStride: uRowStride, uPixelStride: uPixelStride,
+      vPlane: vPlane, vRowStride: vRowStride, vPixelStride: vPixelStride,
+      roiLeft: yuvRoi.left,
+      roiTop: yuvRoi.top,
+      roiWidth: yuvRoi.width,
+      roiHeight: yuvRoi.height,
+    );
+    
+    switch (rotation) {
+      case InputImageRotation.rotation90deg:
+        rgbImage = img.copyRotate(rgbImage, angle: 90);
+        break;
+      case InputImageRotation.rotation180deg:
+        rgbImage = img.copyRotate(rgbImage, angle: 180);
+        break;
+      case InputImageRotation.rotation270deg:
+        rgbImage = img.copyRotate(rgbImage, angle: 270);
+        break;
+      case InputImageRotation.rotation0deg:
+        break;
+    }
     
     final cropSize = (faceSize * 1.6).round();
-    final cropLeft = (centerX - cropSize / 2).round().clamp(0, rgbImage.width - 1);
-    final cropTop = (centerY - cropSize / 2).round().clamp(0, rgbImage.height - 1);
+    final cropLeft = (rgbImage.width / 2 - cropSize / 2).round().clamp(0, rgbImage.width - 1);
+    final cropTop = (rgbImage.height / 2 - cropSize / 2).round().clamp(0, rgbImage.height - 1);
     final cropWidth = min(cropSize, rgbImage.width - cropLeft);
     final cropHeight = min(cropSize, rgbImage.height - cropTop);
     
@@ -336,31 +373,93 @@ class FaceRecognitionService {
     return input;
   }
 
-  static img.Image _yuv420ToRgbImage({
-    required int width,
-    required int height,
-    required Uint8List yPlane,
-    required int yRowStride,
-    required Uint8List uPlane,
-    required int uRowStride,
-    required int uPixelStride,
-    required Uint8List vPlane,
-    required int vRowStride,
-    required int vPixelStride,
+  static _YUVRect _transformBoundingBoxToYUVSpace(
+    double centerX, double centerY, double faceSize,
+    int yuvWidth, int yuvHeight,
+    InputImageRotation rotation,
+  ) {
+    final expandedSize = faceSize * 1.6;
+    final halfSize = expandedSize / 2;
+
+    final corners = [
+      _Point(centerX - halfSize, centerY - halfSize),
+      _Point(centerX + halfSize, centerY - halfSize),
+      _Point(centerX - halfSize, centerY + halfSize),
+      _Point(centerX + halfSize, centerY + halfSize),
+    ];
+
+    final yuvCorners = corners.map((corner) {
+      return _transformPointToYUVSpace(corner.x, corner.y, yuvWidth, yuvHeight, rotation);
+    }).toList();
+
+    double minX = yuvCorners.map((p) => p.x).reduce(min);
+    double maxX = yuvCorners.map((p) => p.x).reduce(max);
+    double minY = yuvCorners.map((p) => p.y).reduce(min);
+    double maxY = yuvCorners.map((p) => p.y).reduce(max);
+
+    minX = minX.clamp(0, yuvWidth - 1).toDouble();
+    maxX = maxX.clamp(0, yuvWidth - 1).toDouble();
+    minY = minY.clamp(0, yuvHeight - 1).toDouble();
+    maxY = maxY.clamp(0, yuvHeight - 1).toDouble();
+
+    return _YUVRect(
+      minX.round(),
+      minY.round(),
+      (maxX - minX).round().clamp(1, yuvWidth),
+      (maxY - minY).round().clamp(1, yuvHeight),
+    );
+  }
+
+  static _Point _transformPointToYUVSpace(
+    double x, double y,
+    int yuvWidth, int yuvHeight,
+    InputImageRotation rotation,
+  ) {
+    double yuvX, yuvY;
+    switch (rotation) {
+      case InputImageRotation.rotation0deg:
+        yuvX = x;
+        yuvY = y;
+        break;
+      case InputImageRotation.rotation90deg:
+        yuvX = y;
+        yuvY = yuvHeight - x;
+        break;
+      case InputImageRotation.rotation180deg:
+        yuvX = yuvWidth - x;
+        yuvY = yuvHeight - y;
+        break;
+      case InputImageRotation.rotation270deg:
+        yuvX = yuvWidth - y;
+        yuvY = x;
+        break;
+    }
+    return _Point(yuvX, yuvY);
+  }
+
+  static img.Image _yuv420RoiToRgbImage({
+    required Uint8List yPlane, required int yRowStride,
+    required Uint8List uPlane, required int uRowStride, required int uPixelStride,
+    required Uint8List vPlane, required int vRowStride, required int vPixelStride,
+    required int roiLeft, required int roiTop,
+    required int roiWidth, required int roiHeight,
   }) {
-    final image = img.Image(width: width, height: height);
+    final image = img.Image(width: roiWidth, height: roiHeight);
     
-    for (int row = 0; row < height; row++) {
-      for (int col = 0; col < width; col++) {
-        final yIndex = row * yRowStride + col;
-        final uvRow = row ~/ 2;
-        final uvCol = col ~/ 2;
+    for (int row = 0; row < roiHeight; row++) {
+      for (int col = 0; col < roiWidth; col++) {
+        final srcRow = roiTop + row;
+        final srcCol = roiLeft + col;
+        
+        final yIndex = srcRow * yRowStride + srcCol;
+        final uvRow = srcRow ~/ 2;
+        final uvCol = srcCol ~/ 2;
         final uIndex = uvRow * uRowStride + uvCol * uPixelStride;
         final vIndex = uvRow * vRowStride + uvCol * vPixelStride;
         
-        final y = yPlane[yIndex].toInt();
-        final u = uPlane[uIndex].toInt() - 128;
-        final v = vPlane[vIndex].toInt() - 128;
+        final y = yPlane[yIndex.clamp(0, yPlane.length - 1)].toInt();
+        final u = uPlane[uIndex.clamp(0, uPlane.length - 1)].toInt() - 128;
+        final v = vPlane[vIndex.clamp(0, vPlane.length - 1)].toInt() - 128;
         
         int r = (y + 1.370705 * v).round().clamp(0, 255);
         int g = (y - 0.337633 * u - 0.698001 * v).round().clamp(0, 255);
@@ -390,17 +489,21 @@ class FaceRecognitionService {
   static Future<void> registerFace({
     required String userId,
     required String name,
-    required List<double> embedding,
+    required List<List<double>> embeddings,
   }) async {
-    final payload = {'userId': userId, 'name': name, 'embedding': embedding};
+    final payload = {
+      'userId': userId,
+      'name': name,
+      'embeddings': embeddings,
+    };
 
     try {
       await ApiClient.registerFaceVector(
         userId: userId,
         name: name,
-        embedding: embedding,
+        embeddings: embeddings,
       );
-      debugPrint('[FACE SYNC] Registered to backend successfully');
+      debugPrint('[FACE SYNC] Registered ${embeddings.length} template(s) to backend');
     } catch (e) {
       debugPrint('[FACE SYNC] Backend unavailable, local fallback only: $e');
     }
@@ -412,55 +515,133 @@ class FaceRecognitionService {
     _registeredFacesCache!['face_$userId'] = {
       'userId': userId,
       'name': name,
-      'embedding': embedding,
+      'embeddings': embeddings,
     };
+  }
+
+  static Future<void> deleteFace(String userId) async {
+    try {
+      await ApiClient.deleteFaceVector(userId);
+      debugPrint('[FACE DELETE] Backend deleted successfully');
+    } catch (e) {
+      debugPrint('[FACE DELETE] Backend error (continuing local): $e');
+    }
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('face_$userId');
+    _registeredFacesCache?.remove('face_$userId');
+    _lastSyncTime = null;
+  }
+
+  /// Convert a raw face entry (remote API or local cache) into the canonical
+  /// cache shape: {userId, name, embeddings: List<List<double>>}.
+  /// Supports:
+  ///   - API template format: {templates: [{angle, embedding}]}
+  ///   - new cache format:    {embeddings: [[...], ...]}
+  ///   - legacy cache format: {embedding: [...]}
+  static Map<String, dynamic>? _normalizeFaceEntry(Map<String, dynamic> raw) {
+    final userId = (raw['userId'] ?? raw['id'] ?? raw['user_id'])?.toString();
+    if (userId == null || userId.isEmpty) return null;
+    final name = raw['name']?.toString() ?? 'Unknown';
+
+    final List<List<double>> embeddings = [];
+
+    void addEmbedding(dynamic value) {
+      final list = (value as List?)
+          ?.map((e) => (e as num).toDouble())
+          .toList();
+      if (list != null && list.length == EMBEDDING_SIZE) {
+        embeddings.add(list);
+      }
+    }
+
+    final templates = raw['templates'];
+    if (templates is List) {
+      for (final t in templates) {
+        if (t is Map) addEmbedding(t['embedding']);
+      }
+    } else if (raw['embeddings'] is List) {
+      for (final e in raw['embeddings'] as List) {
+        addEmbedding(e);
+      }
+    } else if (raw['embedding'] is List) {
+      addEmbedding(raw['embedding']);
+    }
+
+    if (embeddings.isEmpty) return null;
+    return {'userId': userId, 'name': name, 'embeddings': embeddings};
   }
 
   static Future<Map<String, Map<String, dynamic>>> getRegisteredFaces({
     bool forceRefresh = false,
   }) async {
+    final now = DateTime.now();
+    if (_lastSyncTime != null && now.difference(_lastSyncTime!) > _cacheTTL) {
+      forceRefresh = true;
+    }
+
     if (!forceRefresh && _registeredFacesCache != null) {
       return _registeredFacesCache!;
     }
 
+    final prefs = await SharedPreferences.getInstance();
+
+    // 1. Try backend (authoritative, multi-template format)
     try {
       final remoteFaces = await ApiClient.getFaceVectors();
-      if (remoteFaces.isNotEmpty) {
-        final remoteMap = <String, Map<String, dynamic>>{};
-        for (final face in remoteFaces) {
-          final userId =
-              (face['userId'] ?? face['id'] ?? face['user_id'])?.toString();
-          final name = face['name']?.toString() ?? 'Unknown';
-          final embedding = (face['embedding'] as List?)
-                  ?.map((item) => (item as num).toDouble())
-                  .toList() ??
-              <double>[];
-          if (userId == null || userId.isEmpty || embedding.isEmpty) continue;
+      final remoteMap = <String, Map<String, dynamic>>{};
+      final remoteKeys = <String>{};
 
-          final key = 'face_$userId';
-          final value = {'userId': userId, 'name': name, 'embedding': embedding};
-          remoteMap[key] = value;
-
-          final prefs = await SharedPreferences.getInstance();
-          await prefs.setString(key, json.encode(value));
+      for (final face in remoteFaces) {
+        final normalized = _normalizeFaceEntry(face);
+        if (normalized == null) {
+          debugPrint('[FACE SYNC] Skip invalid entry: ${face['userId']}');
+          continue;
         }
-
-        _registeredFacesCache = remoteMap;
-        return remoteMap;
+        final key = 'face_${normalized['userId']}';
+        remoteMap[key] = normalized;
+        remoteKeys.add(key);
+        await prefs.setString(key, json.encode(normalized));
       }
+
+      // Remove local stale keys that no longer exist on backend (Single Source of Truth)
+      final allLocalKeys = prefs.getKeys().where((k) => k.startsWith('face_'));
+      for (final key in allLocalKeys) {
+        if (!remoteKeys.contains(key)) {
+          await prefs.remove(key);
+          debugPrint('[FACE SYNC] Removed stale local $key');
+        }
+      }
+
+      _lastSyncTime = now;
+      _registeredFacesCache = remoteMap;
+      return remoteMap;
     } catch (e) {
       debugPrint('[FACE SYNC] Backend sync failed, fallback to local storage: $e');
     }
 
-    final prefs = await SharedPreferences.getInstance();
+    // 2. Fallback: local SharedPreferences (with legacy migration)
     final keys = prefs.getKeys().where((k) => k.startsWith('face_'));
     final Map<String, Map<String, dynamic>> faces = {};
     for (final key in keys) {
       final jsonStr = prefs.getString(key);
-      if (jsonStr != null) {
-        try {
-          faces[key] = json.decode(jsonStr);
-        } catch (_) {}
+      if (jsonStr == null) continue;
+      try {
+        final raw = Map<String, dynamic>.from(json.decode(jsonStr) as Map);
+        final normalized = _normalizeFaceEntry(raw);
+        if (normalized == null) {
+          debugPrint('[FACE MIGRATION] Delete invalid/legacy $key');
+          await prefs.remove(key);
+          continue;
+        }
+        // Persist migrated/clean format if it changed (legacy or no embeddings)
+        if (raw['embeddings'] == null || raw['embedding'] != null) {
+          await prefs.setString(key, json.encode(normalized));
+        }
+        faces[key] = normalized;
+      } catch (e) {
+        debugPrint('[FACE LOAD] Parse error $key: $e');
+        await prefs.remove(key);
       }
     }
     _registeredFacesCache = faces;
@@ -473,14 +654,18 @@ class FaceRecognitionService {
     double maxSim = 0.0;
     double bestDistance = double.infinity;
     Map<String, dynamic>? bestMatch;
+
     for (final entry in registered.values) {
-      final List<double> stored = List<double>.from(entry['embedding']);
-      final double sim = calculateCosineSimilarity(embedding, stored);
-      final double distance = calculateEuclideanDistance(embedding, stored);
-      if (sim > maxSim) {
-        maxSim = sim;
-        bestDistance = distance;
-        bestMatch = entry;
+      final templates = (entry['embeddings'] as List?) ??
+          (entry['embedding'] != null ? [entry['embedding']] : const []);
+      for (final template in templates) {
+        final List<double> stored = List<double>.from(template as List);
+        final double sim = calculateCosineSimilarity(embedding, stored);
+        if (sim > maxSim) {
+          maxSim = sim;
+          bestDistance = calculateEuclideanDistance(embedding, stored);
+          bestMatch = entry;
+        }
       }
     }
 
@@ -488,17 +673,19 @@ class FaceRecognitionService {
       debugPrint(
         '[FACE SCAN RESULT] Matched: '
         '${bestMatch['name'] ?? bestMatch['userId'] ?? 'Unknown'} '
-        '(Distance: ${bestDistance.toStringAsFixed(6)})',
+        '(sim: ${maxSim.toStringAsFixed(4)}, '
+        'distance: ${bestDistance.toStringAsFixed(6)})',
       );
       return {
-        ...bestMatch,
+        'userId': bestMatch['userId'],
+        'name': bestMatch['name'],
         'similarity': maxSim,
         'distance': bestDistance,
       };
     }
     debugPrint(
       '[FACE SCAN RESULT] Unknown Person '
-      '(Best Distance: ${bestDistance.toStringAsFixed(6)})',
+      '(Best sim: ${maxSim.toStringAsFixed(4)}, threshold: $THRESHOLD)',
     );
     return null;
   }
@@ -530,4 +717,18 @@ class FaceRecognitionService {
     }
     return sqrt(sum);
   }
+}
+
+class _Point {
+  final double x;
+  final double y;
+  _Point(this.x, this.y);
+}
+
+class _YUVRect {
+  final int left;
+  final int top;
+  final int width;
+  final int height;
+  _YUVRect(this.left, this.top, this.width, this.height);
 }

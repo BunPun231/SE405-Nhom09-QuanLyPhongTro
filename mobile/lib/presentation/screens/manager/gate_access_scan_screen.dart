@@ -12,7 +12,8 @@ class GateAccessScanScreen extends StatefulWidget {
   State<GateAccessScanScreen> createState() => _GateAccessScanScreenState();
 }
 
-class _GateAccessScanScreenState extends State<GateAccessScanScreen> {
+class _GateAccessScanScreenState extends State<GateAccessScanScreen>
+    with WidgetsBindingObserver {
   CameraController? _controller;
   CameraDescription? _cameraDescription;
   List<_FaceResult> _results = [];
@@ -21,15 +22,79 @@ class _GateAccessScanScreenState extends State<GateAccessScanScreen> {
   DateTime _lastProcessedAt = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastFaceDetectedAt = DateTime.fromMillisecondsSinceEpoch(0);
   Rect? _overlayBox;
+  bool _poseWarning = false;
+  bool _isInitializing = false;
+  bool _isTearingDown = false;
+  bool _pendingSetup = false;
 
   @override
   void initState() {
     super.initState();
-    _initCamera();
+    WidgetsBinding.instance.addObserver(this);
+    _setupCamera();
     FaceRecognitionService.initialize().then((_) {
       if (!mounted) return;
       FaceRecognitionService.preloadFaces();
     });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      _teardownCamera();
+    } else if (state == AppLifecycleState.resumed) {
+      _setupCamera();
+      FaceRecognitionService.getRegisteredFaces(forceRefresh: true);
+    }
+  }
+
+  Future<void> _setupCamera() async {
+    if (!mounted) return;
+    // If teardown is in-flight, remember to retry once it completes.
+    if (_isTearingDown) {
+      _pendingSetup = true;
+      return;
+    }
+    if (_isInitializing || _controller != null) return;
+    _isInitializing = true;
+    try {
+      await _initCamera();
+    } catch (e) {
+      debugPrint('[CAMERA] Setup error: $e');
+    } finally {
+      _isInitializing = false;
+    }
+  }
+
+  Future<void> _teardownCamera() async {
+    final controller = _controller;
+    if (controller == null || _isTearingDown) return;
+    _isTearingDown = true;
+    // Detach first so any in-flight frame callback bails out immediately
+    _controller = null;
+    try {
+      await controller.stopImageStream().catchError((_) {});
+      await controller.dispose();
+    } catch (e) {
+      debugPrint('[CAMERA] Teardown error: $e');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isProcessingFrame = false;
+          _results = [];
+          _overlayBox = null;
+          _poseWarning = false;
+          _hasCompletedFaceScan = false;
+        });
+      }
+      _isTearingDown = false;
+      if (_pendingSetup && mounted) {
+        _pendingSetup = false;
+        _setupCamera();
+      }
+    }
   }
 
   Future<void> _initCamera() async {
@@ -46,10 +111,25 @@ class _GateAccessScanScreenState extends State<GateAccessScanScreen> {
     _cameraDescription = camera;
     final controller = CameraController(camera, ResolutionPreset.medium);
     _controller = controller;
-    await controller.initialize();
-    if (!mounted) return;
-    setState(() {});
-    await controller.startImageStream((image) async {
+    try {
+      await controller.initialize();
+    } catch (e) {
+      debugPrint('[CAMERA] Initialize error: $e');
+      if (mounted) setState(() => _controller = null);
+      return;
+    }
+    if (!mounted || controller != _controller) {
+      await controller.dispose();
+      return;
+    }
+    setState(() {
+      _isProcessingFrame = false;
+    });
+    // Short settle delay avoids black preview on some Android devices after resume
+    await Future.delayed(const Duration(milliseconds: 100));
+    if (!mounted || controller != _controller) return;
+    try {
+      await controller.startImageStream((image) async {
       if (!mounted || controller != _controller) return;
       if (_isProcessingFrame) return;
       if (DateTime.now().difference(_lastProcessedAt) <
@@ -84,7 +164,13 @@ class _GateAccessScanScreenState extends State<GateAccessScanScreen> {
           return;
         }
         List<_FaceResult> results = [];
+        bool poseWarning = false;
         for (final face in faces) {
+          if (!FaceRecognitionService.isValidHeadPose(face)) {
+            poseWarning = true;
+            results.add(_FaceResult(face, null, poseWarning: true));
+            continue;
+          }
           final embedding = await FaceRecognitionService.extractEmbedding(
             cameraImage: image,
             faceBoundingBox: face.boundingBox,
@@ -109,15 +195,19 @@ class _GateAccessScanScreenState extends State<GateAccessScanScreen> {
           _lastFaceDetectedAt = DateTime.now();
           setState(() {
             _results = results;
+            _poseWarning = poseWarning;
             _hasCompletedFaceScan = faces.isNotEmpty;
           });
         }
       } catch (e) {
-        debugPrint('Scan error: $e');
-      } finally {
-        _isProcessingFrame = false;
-      }
-    });
+          debugPrint('Scan error: $e');
+        } finally {
+          _isProcessingFrame = false;
+        }
+      });
+    } catch (e) {
+      debugPrint('[CAMERA] startImageStream error: $e');
+    }
   }
 
   Rect _smoothBox(Rect next) {
@@ -139,41 +229,53 @@ class _GateAccessScanScreenState extends State<GateAccessScanScreen> {
       (camera) => camera.lensDirection != _cameraDescription!.lensDirection,
       orElse: () => cameras.first,
     );
-    final oldController = _controller;
-    _controller = null;
-    _results = [];
-    _overlayBox = null;
-    if (mounted) setState(() {});
-    await oldController?.stopImageStream();
-    await oldController?.dispose();
-    if (mounted) await _startCamera(target);
+    await _teardownCamera();
+    if (mounted) await _setupCameraWith(target);
+  }
+
+  Future<void> _setupCameraWith(CameraDescription camera) async {
+    if (_isInitializing) return;
+    _isInitializing = true;
+    try {
+      await _startCamera(camera);
+    } catch (e) {
+      debugPrint('[CAMERA] Setup error: $e');
+    } finally {
+      _isInitializing = false;
+    }
   }
 
   @override
   void dispose() {
-    _controller?.stopImageStream();
-    _controller?.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    // Fire-and-forget teardown; super.dispose() must be synchronous.
+    _teardownCamera();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final hasMatch = _results.any((r) => r.match != null);
+    final isPoseWarning = _poseWarning && !hasMatch;
     final hasUnmatchedFace =
-        _hasCompletedFaceScan && _results.isNotEmpty && !hasMatch;
+        _hasCompletedFaceScan && _results.isNotEmpty && !hasMatch && !isPoseWarning;
     final name = hasMatch
         ? _results.firstWhere((r) => r.match != null).match!['name']
         : '';
     final statusColor = hasMatch
         ? Colors.green
-        : hasUnmatchedFace
-            ? Colors.red
-            : Colors.blueGrey;
+        : isPoseWarning
+            ? Colors.orange
+            : hasUnmatchedFace
+                ? Colors.red
+                : Colors.blueGrey;
     final statusText = hasMatch
         ? 'MỞ CỔNG - Chào $name'
-        : hasUnmatchedFace
-            ? 'CẢNH BÁO - Không nhận diện được'
-            : 'ĐANG QUÉT KHUÔN MẶT...';
+        : isPoseWarning
+            ? 'Vui lòng nhìn thẳng vào camera'
+            : hasUnmatchedFace
+                ? 'CẢNH BÁO - Không nhận diện được'
+                : 'ĐANG QUÉT KHUÔN MẶT...';
     return PopScope(
       canPop: !widget.kioskMode,
       child: Scaffold(
@@ -285,7 +387,8 @@ class _FullScreenCameraPreview extends StatelessWidget {
 class _FaceResult {
   final Face face;
   final Map<String, dynamic>? match;
-  _FaceResult(this.face, this.match);
+  final bool poseWarning;
+  _FaceResult(this.face, this.match, {this.poseWarning = false});
 }
 
 class _Painter extends CustomPainter {

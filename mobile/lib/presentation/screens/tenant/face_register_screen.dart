@@ -1,10 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import 'package:camera/camera.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 import '../../../../core/services/face_detector_service.dart';
 import '../../../../core/services/face_recognition_service.dart';
+
+enum EnrollmentMode { quick, standard }
 
 class FaceRegisterScreen extends StatefulWidget {
   final String userId;
@@ -16,7 +19,8 @@ class FaceRegisterScreen extends StatefulWidget {
   State<FaceRegisterScreen> createState() => _FaceRegisterScreenState();
 }
 
-class _FaceRegisterScreenState extends State<FaceRegisterScreen> {
+class _FaceRegisterScreenState extends State<FaceRegisterScreen>
+    with WidgetsBindingObserver {
   CameraController? _controller;
   CameraDescription? _cameraDescription;
   List<Face> _detectedFaces = [];
@@ -27,16 +31,135 @@ class _FaceRegisterScreenState extends State<FaceRegisterScreen> {
   DateTime _lastProcessedAt = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastFaceDetectedAt = DateTime.fromMillisecondsSinceEpoch(0);
   Rect? _overlayBox;
+  EnrollmentMode _enrollmentMode = EnrollmentMode.quick;
+  final List<List<double>> _capturedEmbeddings = [];
+  int _captureCount = 0;
+  bool _poseWarning = false;
+  bool _isStableValidPose = false;
+  Timer? _holdTimer;
+  Timer? _gracePeriodTimer;
+  bool _isInitializing = false;
+  bool _isTearingDown = false;
+  bool _pendingSetup = false;
+
+  int get _requiredCaptures =>
+      _enrollmentMode == EnrollmentMode.quick ? 1 : 3;
 
   @override
   void initState() {
     super.initState();
-    _initCamera();
-    FaceRecognitionService.initialize();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _showModeSelection());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      _teardownCamera();
+    } else if (state == AppLifecycleState.resumed) {
+      _setupCamera();
+    }
+  }
+
+  Future<void> _setupCamera() async {
+    if (!mounted) return;
+    if (_cameraDescription == null) return; // user not picked mode yet
+    if (_isTearingDown) {
+      _pendingSetup = true;
+      return;
+    }
+    if (_isInitializing || _controller != null) return;
+    _isInitializing = true;
+    try {
+      await _startCamera(_cameraDescription!);
+    } catch (e) {
+      debugPrint('[CAMERA] Setup error: $e');
+    } finally {
+      _isInitializing = false;
+    }
+  }
+
+  Future<void> _teardownCamera() async {
+    final controller = _controller;
+    if (controller == null || _isTearingDown) return;
+    _isTearingDown = true;
+    _controller = null;
+    _cancelTimers();
+    try {
+      await controller.stopImageStream().catchError((_) {});
+      await controller.dispose();
+    } catch (e) {
+      debugPrint('[CAMERA] Teardown error: $e');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isProcessing = false;
+          _detectedFaces = [];
+          _lastCameraImage = null;
+          _overlayBox = null;
+          _poseWarning = false;
+        });
+      }
+      _isTearingDown = false;
+      if (_pendingSetup && mounted) {
+        _pendingSetup = false;
+        _setupCamera();
+      }
+    }
+  }
+
+  Future<void> _showModeSelection() async {
+    final mode = await showDialog<EnrollmentMode>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        title: const Text('Chọn chế độ đăng ký'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.flash_on, color: Colors.blue),
+              title: const Text('Đăng ký nhanh (1 góc)'),
+              subtitle: const Text('Phù hợp demo và test nhanh'),
+              onTap: () => Navigator.pop(context, EnrollmentMode.quick),
+            ),
+            const Divider(),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.security, color: Colors.green),
+              title: const Text('Đăng ký chuẩn (3 góc)'),
+              subtitle: const Text('Chính xác cao hơn, tự chụp khi giữ đúng góc'),
+              onTap: () => Navigator.pop(context, EnrollmentMode.standard),
+            ),
+          ],
+        ),
+      ),
+    );
+    _enrollmentMode = mode ?? EnrollmentMode.quick;
+    await FaceRecognitionService.initialize();
+    if (!mounted) return;
+    await _setupInitialCamera();
+  }
+
+  Future<void> _setupInitialCamera() async {
+    if (_isInitializing || _isTearingDown || _controller != null) return;
+    _isInitializing = true;
+    try {
+      await _initCamera();
+    } catch (e) {
+      debugPrint('[CAMERA] Initial setup error: $e');
+    } finally {
+      _isInitializing = false;
+    }
   }
 
   Future<void> _initCamera() async {
     final cameras = await availableCameras();
+    if (cameras.isEmpty) return;
     final back = cameras.firstWhere(
       (camera) => camera.lensDirection == CameraLensDirection.back,
       orElse: () => cameras.first,
@@ -48,9 +171,23 @@ class _FaceRegisterScreenState extends State<FaceRegisterScreen> {
     _cameraDescription = camera;
     final controller = CameraController(camera, ResolutionPreset.medium);
     _controller = controller;
-    await controller.initialize();
-    if (!mounted) return;
-    setState(() {});
+    try {
+      await controller.initialize();
+    } catch (e) {
+      debugPrint('[CAMERA] Initialize error: $e');
+      if (mounted) setState(() => _controller = null);
+      return;
+    }
+    if (!mounted || controller != _controller) {
+      await controller.dispose();
+      return;
+    }
+    setState(() {
+      _isProcessing = false;
+    });
+    // Short settle delay avoids black preview on some Android devices after resume
+    await Future.delayed(const Duration(milliseconds: 100));
+    if (!mounted || controller != _controller) return;
 
     await controller.startImageStream((image) async {
       if (!mounted || controller != _controller) return;
@@ -88,9 +225,13 @@ class _FaceRegisterScreenState extends State<FaceRegisterScreen> {
         }
         _lastDetectedFrame = frameId;
         _lastFaceDetectedAt = DateTime.now();
+
+        final primary = faces.first;
+        final poseValid = FaceRecognitionService.isValidHeadPose(primary);
+
         if (mounted) {
           final box = FaceDetectorService.scaleBoundingBox(
-            face: faces.first,
+            face: primary,
             imageSize: Size(image.width.toDouble(), image.height.toDouble()),
             screenSize: MediaQuery.sizeOf(context),
             rotation: FaceDetectorService.rotationForCamera(
@@ -100,7 +241,41 @@ class _FaceRegisterScreenState extends State<FaceRegisterScreen> {
             mirrorX: camera.lensDirection == CameraLensDirection.front,
           );
           _overlayBox = _smoothBox(box);
+          if (_poseWarning != !poseValid) {
+            setState(() => _poseWarning = !poseValid);
+          }
+          // Debounce: enable immediately on valid, grace period 350ms on temporary lost detect
+          if (poseValid && faces.isNotEmpty) {
+            _gracePeriodTimer?.cancel();
+            _gracePeriodTimer = null;
+            if (!_isStableValidPose) {
+              setState(() => _isStableValidPose = true);
+            }
+          } else if (faces.isEmpty && _isStableValidPose) {
+            if (_gracePeriodTimer == null) {
+              _gracePeriodTimer = Timer(const Duration(milliseconds: 350), () {
+                if (mounted) setState(() => _isStableValidPose = false);
+                _gracePeriodTimer = null;
+              });
+            }
+          } else {
+            _gracePeriodTimer?.cancel();
+            _gracePeriodTimer = null;
+            if (_isStableValidPose) {
+              setState(() => _isStableValidPose = false);
+            }
+          }
+
           setState(() => _detectedFaces = faces);
+        }
+
+        // Standard mode: auto-capture when target angle held for 500ms
+        if (_enrollmentMode == EnrollmentMode.standard &&
+            !_isProcessing &&
+            _captureCount < _requiredCaptures) {
+          _maybeAutoCapture(primary, image, camera, controller);
+        } else {
+          _cancelTimers();
         }
       } finally {
         _isProcessing = false;
@@ -120,6 +295,141 @@ class _FaceRegisterScreenState extends State<FaceRegisterScreen> {
     );
   }
 
+  bool _isTargetAngle(double yaw) {
+    if (_enrollmentMode == EnrollmentMode.quick) {
+      return yaw.abs() <= 10.0;
+    }
+    switch (_captureCount) {
+      case 0:
+        return yaw.abs() <= 10.0;
+      case 1:
+        return yaw >= 8.0 && yaw <= 22.0;
+      case 2:
+        return yaw <= -8.0 && yaw >= -22.0;
+      default:
+        return false;
+    }
+  }
+
+  bool _canManualCaptureCurrentAngle() {
+    if (_detectedFaces.isEmpty) return false;
+    final face = _detectedFaces.first;
+    if (face.landmarks[FaceLandmarkType.leftEye] == null ||
+        face.landmarks[FaceLandmarkType.rightEye] == null) {
+      return false;
+    }
+    final yaw = face.headEulerAngleY ?? 0;
+    final pitch = face.headEulerAngleX ?? 0;
+    return _isTargetAngle(yaw) && pitch.abs() <= 10.0;
+  }
+
+  Future<void> _manualCapture() async {
+    final face = _detectedFaces.firstOrNull;
+    final img = _lastCameraImage;
+    final cam = _cameraDescription;
+    final ctrl = _controller;
+    if (face == null || img == null || cam == null || ctrl == null) return;
+    await _captureAngle(face, img, cam, ctrl);
+  }
+
+  void _cancelTimers() {
+    _holdTimer?.cancel();
+    _holdTimer = null;
+    _gracePeriodTimer?.cancel();
+    _gracePeriodTimer = null;
+  }
+
+  void _maybeAutoCapture(
+    Face face,
+    CameraImage image,
+    CameraDescription camera,
+    CameraController controller,
+  ) {
+    if (!FaceRecognitionService.isValidHeadPose(face) ||
+        !_isTargetAngle(face.headEulerAngleY ?? 0)) {
+      _cancelTimers();
+      return;
+    }
+    if (_holdTimer != null) return;
+    _holdTimer = Timer(const Duration(milliseconds: 500), () {
+      _holdTimer = null;
+      _captureAngle(face, image, camera, controller);
+    });
+  }
+
+  Future<void> _captureAngle(
+    Face face,
+    CameraImage image,
+    CameraDescription camera,
+    CameraController controller,
+  ) async {
+    if (_isProcessing || !mounted) return;
+    setState(() => _isProcessing = true);
+    try {
+      final rotation = FaceDetectorService.rotationForCamera(
+        camera,
+        controller.value.deviceOrientation,
+      );
+      final embedding = await FaceRecognitionService.extractEmbedding(
+        cameraImage: image,
+        faceBoundingBox: face.boundingBox,
+        face: face,
+        rotation: rotation,
+      );
+      _capturedEmbeddings.add(embedding);
+      _captureCount = _capturedEmbeddings.length;
+      if (mounted) setState(() {});
+      if (_captureCount >= _requiredCaptures) {
+        await _finalizeRegistration();
+      }
+    } catch (e) {
+      debugPrint('[FACE REGISTER] Capture error: $e');
+    } finally {
+      if (mounted) setState(() => _isProcessing = false);
+    }
+  }
+
+  Future<void> _finalizeRegistration() async {
+    // Standard mode keeps all 3 vectors as distinct templates (no averaging).
+    final embeddingsToSend = _enrollmentMode == EnrollmentMode.quick
+        ? [_capturedEmbeddings.first]
+        : List<List<double>>.from(_capturedEmbeddings);
+    await FaceRecognitionService.registerFace(
+      userId: widget.userId,
+      name: widget.userName,
+      embeddings: embeddingsToSend,
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+            content: Text(
+                'Đăng ký khuôn mặt thành công (${embeddingsToSend.length} góc)!')));
+    Navigator.pop(context, true);
+  }
+
+  String _getInstruction() {
+    if (_enrollmentMode == EnrollmentMode.quick) {
+      return 'Nhìn thẳng vào camera rồi bấm nút';
+    }
+    switch (_captureCount) {
+      case 0:
+        return 'Góc 1/3: Nhìn thẳng (giữ 0.5s)';
+      case 1:
+        return 'Góc 2/3: Nghiêng nhẹ TRÁI 10-15° (giữ 0.5s)';
+      case 2:
+        return 'Góc 3/3: Nghiêng nhẹ PHẢI 10-15° (giữ 0.5s)';
+      default:
+        return 'Đang xử lý...';
+    }
+  }
+
+  String _getPoseWarningText() {
+    if (_enrollmentMode == EnrollmentMode.quick || _captureCount == 0) {
+      return 'Vui lòng nhìn thẳng vào camera';
+    }
+    return 'Giữ đầu thẳng (không cúi/ngẩng), xoay mặt theo hướng dẫn';
+  }
+
   Future<void> _switchCamera() async {
     final cameras = await availableCameras();
     if (cameras.length < 2 || _cameraDescription == null) return;
@@ -127,81 +437,60 @@ class _FaceRegisterScreenState extends State<FaceRegisterScreen> {
       (camera) => camera.lensDirection != _cameraDescription!.lensDirection,
       orElse: () => cameras.first,
     );
-    final oldController = _controller;
-    _controller = null;
-    _detectedFaces = [];
-    _lastCameraImage = null;
-    _lastDetectedFrame = null;
-    _overlayBox = null;
-    if (mounted) setState(() {});
-    await oldController?.stopImageStream();
-    await oldController?.dispose();
-    if (mounted) await _startCamera(target);
+    await _teardownCamera();
+    if (!mounted) return;
+    _isInitializing = true;
+    try {
+      await _startCamera(target);
+    } catch (e) {
+      debugPrint('[CAMERA] Switch error: $e');
+    } finally {
+      _isInitializing = false;
+    }
   }
 
   Future<void> _register() async {
     if (_detectedFaces.isEmpty ||
         _lastCameraImage == null ||
         _lastDetectedFrame == null) {
-      print(
-        '[FACE REGISTER] Cannot register: '
-        'faces=${_detectedFaces.length}, '
-        'hasImage=${_lastCameraImage != null}, '
-        'detectedFrame=$_lastDetectedFrame',
-      );
+      debugPrint('[FACE REGISTER] Cannot register: no face/image');
       return;
     }
     final face = _detectedFaces.first;
     final cameraImage = _lastCameraImage!;
-    print(
-      '[FACE REGISTER] Starting: frame=$_lastDetectedFrame '
-      'faces=${_detectedFaces.length} '
-      'image=${cameraImage.width}x${cameraImage.height} '
-      'box=${face.boundingBox}',
-    );
-    setState(() => _isProcessing = true);
-    try {
-      final camera = _cameraDescription;
-      if (camera == null) throw StateError('Camera not initialized');
-      final rotation = FaceDetectorService.rotationForCamera(
-        camera,
-        _controller?.value.deviceOrientation ?? DeviceOrientation.portraitUp,
-      );
-      final embedding = await FaceRecognitionService.extractEmbedding(
-        cameraImage: cameraImage,
-        faceBoundingBox: face.boundingBox,
-        face: face,
-        rotation: rotation,
-      );
-      await FaceRecognitionService.registerFace(
-        userId: widget.userId,
-        name: widget.userName,
-        embedding: embedding,
-      );
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Đăng ký khuôn mặt thành công!')));
-      Navigator.pop(context, true);
-    } catch (e, stackTrace) {
-      print('[FACE REGISTER ERROR] $e');
-      print(stackTrace);
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Lỗi: $e')));
-      }
-    } finally {
-      if (mounted) setState(() => _isProcessing = false);
+    final camera = _cameraDescription;
+    final controller = _controller;
+    if (camera == null || controller == null) {
+      throw StateError('Camera not initialized');
     }
+
+    if (!FaceRecognitionService.isValidHeadPose(face)) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Vui lòng nhìn thẳng vào camera')));
+      }
+      return;
+    }
+    _capturedEmbeddings.clear();
+    _captureCount = 0;
+    await _captureAngle(face, cameraImage, camera, controller);
   }
 
   @override
   void dispose() {
-    _controller?.stopImageStream();
-    _controller?.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    _cancelTimers();
+    // Fire-and-forget teardown; super.dispose() must be synchronous.
+    _teardownCamera();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final isStandard = _enrollmentMode == EnrollmentMode.standard;
+    final instruction = _poseWarning
+        ? _getPoseWarningText()
+        : _getInstruction();
     return Scaffold(
       appBar: AppBar(
         title: const Text('Đăng ký khuôn mặt'),
@@ -224,20 +513,77 @@ class _FaceRegisterScreenState extends State<FaceRegisterScreen> {
           if (_detectedFaces.isNotEmpty && _overlayBox != null)
             Positioned.fill(
               child: CustomPaint(
-                painter: _RegisterPainter(_overlayBox!),
+                painter: _RegisterPainter(
+                  _overlayBox!,
+                  _poseWarning ? Colors.orangeAccent : Colors.greenAccent,
+                ),
               ),
             ),
           Positioned(
-            bottom: 30,
+            top: 20,
             left: 20,
             right: 20,
-            child: ElevatedButton.icon(
-              onPressed:
-                  _detectedFaces.isEmpty || _isProcessing ? null : _register,
-              icon: const Icon(Icons.camera_alt),
-              label: const Text('Xác nhận đăng ký'),
+            child: Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: (_poseWarning ? Colors.orange : Colors.black)
+                    .withValues(alpha: 0.8),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    instruction,
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold),
+                    textAlign: TextAlign.center,
+                  ),
+                  if (isStandard) ...[
+                    const SizedBox(height: 12),
+                    LinearProgressIndicator(
+                      value: _captureCount / _requiredCaptures,
+                      backgroundColor: Colors.white30,
+                      color: Colors.greenAccent,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Đã chụp: $_captureCount/$_requiredCaptures',
+                      style: const TextStyle(
+                          color: Colors.white70, fontSize: 14),
+                    ),
+                  ],
+                ],
+              ),
             ),
           ),
+          if (!isStandard)
+            Positioned(
+              bottom: 30,
+              left: 20,
+              right: 20,
+              child: ElevatedButton.icon(
+                onPressed:
+                    (_isStableValidPose && !_isProcessing) ? _register : null,
+                icon: const Icon(Icons.camera_alt),
+                label: const Text('Xác nhận đăng ký'),
+              ),
+            ),
+          if (isStandard && _captureCount < _requiredCaptures)
+            Positioned(
+              bottom: 30,
+              left: 20,
+              right: 20,
+              child: ElevatedButton.icon(
+                onPressed: (_canManualCaptureCurrentAngle() && !_isProcessing)
+                    ? _manualCapture
+                    : null,
+                icon: const Icon(Icons.camera_alt),
+                label: Text('Chụp góc ${_captureCount + 1}/3'),
+              ),
+            ),
         ],
       ),
     );
@@ -267,14 +613,15 @@ class _FullScreenCameraPreview extends StatelessWidget {
 
 class _RegisterPainter extends CustomPainter {
   final Rect box;
-  _RegisterPainter(this.box);
+  final Color color;
+  _RegisterPainter(this.box, this.color);
 
   @override
   void paint(Canvas canvas, Size size) {
     canvas.drawRect(
       box,
       Paint()
-        ..color = Colors.greenAccent
+        ..color = color
         ..style = PaintingStyle.stroke
         ..strokeWidth = 4,
     );
@@ -282,5 +629,5 @@ class _RegisterPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _RegisterPainter oldDelegate) =>
-      oldDelegate.box != box;
+      oldDelegate.box != box || oldDelegate.color != color;
 }
