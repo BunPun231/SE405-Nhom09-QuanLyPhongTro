@@ -70,7 +70,7 @@ class _ManagerProfileScreenState extends State<ManagerProfileScreen> {
               borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
             ),
             padding: const EdgeInsets.fromLTRB(24, 12, 24, 32),
-            child: Column(
+            child: SingleChildScrollView(child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -206,7 +206,7 @@ class _ManagerProfileScreenState extends State<ManagerProfileScreen> {
                   ],
                 ),
               ],
-            ),
+            )),
           ),
         ),
       ),

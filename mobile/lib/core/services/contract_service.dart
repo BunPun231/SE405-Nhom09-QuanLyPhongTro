@@ -278,18 +278,37 @@ class ContractService {
     return ContractResult.fromJson(data as Map<String, dynamic>);
   }
 
-  /// Deduct deposit — POST /api/contracts/{id}/deposit/deduct
-  static Future<void> deductDeposit(int contractId, {required double deductAmount, required String reason}) async {
-    await ApiClient.post('/api/contracts/$contractId/deposit/deduct', body: {
-      'deductAmount': deductAmount,
-      'reason': reason,
+  /// Tính quyết toán thanh lý — POST /api/v1/settlements/calculate
+  static Future<SettlementCalcResult> calculateSettlement({
+    required int contractId,
+    required String moveOutDate,
+    double? finalElectricReading,
+    double? finalWaterReading,
+    List<DamageItemInput> damages = const [],
+  }) async {
+    final data = await ApiClient.post('/api/v1/settlements/calculate', body: {
+      'contractId': contractId,
+      'moveOutDate': moveOutDate,
+      if (finalElectricReading != null) 'finalElectricReading': finalElectricReading,
+      if (finalWaterReading != null) 'finalWaterReading': finalWaterReading,
+      'damages': damages.map((d) => d.toJson()).toList(),
     });
+    return SettlementCalcResult.fromJson(data as Map<String, dynamic>);
   }
 
-  /// Refund deposit — POST /api/contracts/{id}/deposit/refund
-  static Future<void> refundDeposit(int contractId, {String? notes}) async {
-    await ApiClient.post('/api/contracts/$contractId/deposit/refund', body: {
-      if (notes != null) 'notes': notes,
+  /// Xác nhận thanh lý — POST /api/v1/settlements/{contractId}/confirm
+  static Future<void> confirmSettlement({
+    required int contractId,
+    required String moveOutDate,
+    double? finalElectricReading,
+    double? finalWaterReading,
+    List<DamageItemInput> damages = const [],
+  }) async {
+    await ApiClient.post('/api/v1/settlements/$contractId/confirm', body: {
+      'moveOutDate': moveOutDate,
+      if (finalElectricReading != null) 'finalElectricReading': finalElectricReading,
+      if (finalWaterReading != null) 'finalWaterReading': finalWaterReading,
+      'damages': damages.map((d) => d.toJson()).toList(),
     });
   }
 
@@ -309,5 +328,45 @@ class ContractService {
       'size': size,
     });
     return PageResponse.fromJson(data as Map<String, dynamic>, ContractAppendixResult.fromJson);
+  }
+}
+
+/// Khoản đền bù hư hại khi thanh lý (mirror DamageItemInput).
+class DamageItemInput {
+  String itemName;
+  double penaltyFee;
+  DamageItemInput({this.itemName = '', this.penaltyFee = 0});
+
+  Map<String, dynamic> toJson() => {'itemName': itemName, 'penaltyFee': penaltyFee};
+}
+
+/// Kết quả tính quyết toán (mirror SettlementResult).
+class SettlementCalcResult {
+  final double deposit;
+  final double currentDebt;
+  final double proRatedRent;
+  final double finalUtilities;
+  final double repairFees;
+  final double netAmount;
+
+  SettlementCalcResult({
+    required this.deposit,
+    required this.currentDebt,
+    required this.proRatedRent,
+    required this.finalUtilities,
+    required this.repairFees,
+    required this.netAmount,
+  });
+
+  factory SettlementCalcResult.fromJson(Map<String, dynamic> j) {
+    double n(String k) => (j[k] as num?)?.toDouble() ?? 0;
+    return SettlementCalcResult(
+      deposit: n('deposit'),
+      currentDebt: n('currentDebt'),
+      proRatedRent: n('proRatedRent'),
+      finalUtilities: n('finalUtilities'),
+      repairFees: n('repairFees'),
+      netAmount: n('netAmount'),
+    );
   }
 }
