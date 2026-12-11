@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/services/motel_service.dart';
+import 'manager_contracts_screen.dart';
 
 class ManagerRoomsScreen extends StatefulWidget {
   const ManagerRoomsScreen({Key? key}) : super(key: key);
@@ -454,7 +455,12 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
                             TextButton(
                               onPressed: () {
                                 Navigator.pop(bottomSheetContext);
-                                // Có thể chuyển sang tab hợp đồng
+                                Navigator.of(context).push(MaterialPageRoute(
+                                  builder: (_) => ManagerContractsScreen(
+                                    roomId: room.id,
+                                    roomLabel: 'P.${room.roomNumber}',
+                                  ),
+                                ));
                               },
                               style: TextButton.styleFrom(
                                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -503,7 +509,8 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
             borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
           ),
           padding: const EdgeInsets.fromLTRB(24, 12, 24, 32),
-          child: Column(
+          child: SingleChildScrollView(
+           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -524,12 +531,14 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
                     child: const Icon(Icons.meeting_room_rounded, color: AppColors.primary, size: 20),
                   ),
                   const SizedBox(width: 12),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('Thêm phòng mới', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, letterSpacing: -0.5)),
-                      Text(_selectedMotel!.name, style: const TextStyle(fontSize: 12, color: AppColors.textSecondaryLight)),
-                    ],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Thêm phòng mới', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, letterSpacing: -0.5)),
+                        Text(_selectedMotel!.name, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: AppColors.textSecondaryLight)),
+                      ],
+                    ),
                   ),
                 ],
               ),
@@ -639,6 +648,7 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
                 ],
               ),
             ],
+           ),
           ),
         ),
       ),
