@@ -1,9 +1,12 @@
 ﻿import 'dart:convert';
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'error_messages.dart';
 
 const _configuredBaseUrl = String.fromEnvironment('API_BASE_URL');
 
@@ -112,8 +115,25 @@ class ApiClient {
     final status = response.statusCode;
 
     if (status == 401) {
-      logout();
-      throw Exception('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+      // Đăng nhập sai cũng trả 401: ưu tiên thông báo cụ thể từ server nếu có.
+      final hadSession = _accessToken != null && _accessToken!.isNotEmpty;
+      String? serverMsg;
+      String? serverCode;
+      try {
+        final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+        if (decoded is Map<String, dynamic>) {
+          serverMsg = decoded['message']?.toString();
+          serverCode = decoded['code']?.toString();
+        }
+      } catch (_) {}
+      if (hadSession) logout();
+      throw ApiException(
+        hadSession
+            ? 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.'
+            : translateApiError(serverMsg, status: status, code: serverCode),
+        status: status,
+        code: serverCode,
+      );
     }
 
     if (status >= 200 && status < 300) {
@@ -125,14 +145,32 @@ class ApiClient {
       return decoded;
     }
 
-    String errorMsg = 'Lỗi kết nối máy chủ ($status)';
+    String? serverMsg;
+    String? serverCode;
     try {
       final decoded = jsonDecode(utf8.decode(response.bodyBytes));
       if (decoded is Map<String, dynamic>) {
-        errorMsg = decoded['message'] ?? decoded['error'] ?? errorMsg;
+        serverMsg = (decoded['message'] ?? decoded['error'])?.toString();
+        serverCode = decoded['code']?.toString();
       }
     } catch (_) {}
-    throw Exception(errorMsg);
+    throw ApiException(
+      translateApiError(serverMsg, status: status, code: serverCode),
+      status: status,
+      code: serverCode,
+    );
+  }
+
+  /// Chuyển lỗi mạng (mất kết nối, quá thời gian) thành thông báo tiếng Việt.
+  static Never _netFail(Object e) {
+    if (e is ApiException) throw e;
+    if (e is TimeoutException) {
+      throw ApiException('Máy chủ phản hồi quá lâu. Vui lòng thử lại.');
+    }
+    if (e is SocketException || e is http.ClientException) {
+      throw ApiException('Không thể kết nối máy chủ. Vui lòng kiểm tra mạng và thử lại.');
+    }
+    throw ApiException('Có lỗi xảy ra. Vui lòng thử lại.');
   }
 
   static Future<dynamic> get(
@@ -147,7 +185,7 @@ class ApiClient {
       );
     }
     final response =
-        await http.get(uri, headers: _buildHeaders(headers)).timeout(_timeout);
+        await http.get(uri, headers: _buildHeaders(headers)).timeout(_timeout).catchError(_netFail);
     return _processResponse(response);
   }
 
@@ -169,7 +207,7 @@ class ApiClient {
           headers: _buildHeaders(headers),
           body: body != null ? jsonEncode(body) : null,
         )
-        .timeout(_timeout);
+        .timeout(_timeout).catchError(_netFail);
     return _processResponse(response);
   }
 
@@ -185,7 +223,7 @@ class ApiClient {
           headers: _buildHeaders(headers),
           body: body != null ? jsonEncode(body) : null,
         )
-        .timeout(_timeout);
+        .timeout(_timeout).catchError(_netFail);
     return _processResponse(response);
   }
 
@@ -201,7 +239,7 @@ class ApiClient {
           headers: _buildHeaders(headers),
           body: body != null ? jsonEncode(body) : null,
         )
-        .timeout(_timeout);
+        .timeout(_timeout).catchError(_netFail);
     return _processResponse(response);
   }
 
@@ -212,7 +250,7 @@ class ApiClient {
     final uri = Uri.parse('$baseUrl$endpoint');
     final response = await http
         .delete(uri, headers: _buildHeaders(headers))
-        .timeout(_timeout);
+        .timeout(_timeout).catchError(_netFail);
     return _processResponse(response);
   }
 
@@ -228,7 +266,7 @@ class ApiClient {
     request.headers.addAll(_buildHeaders()..remove('Content-Type'));
     if (fields != null) request.fields.addAll(fields);
     if (files != null) request.files.addAll(files);
-    final streamed = await request.send().timeout(timeout);
+    final streamed = await request.send().timeout(timeout).catchError(_netFail);
     final response = await http.Response.fromStream(streamed);
     return _processResponse(response);
   }
@@ -281,4 +319,17 @@ class ApiClient {
 
     return const <Map<String, dynamic>>[];
   }
+}
+
+/// Lỗi trả về từ API, [message] luôn là tiếng Việt, hiển thị trực tiếp cho người dùng.
+/// `toString()` chỉ trả về nội dung (không có tiền tố "Exception:").
+class ApiException implements Exception {
+  final String message;
+  final int? status;
+  final String? code;
+
+  ApiException(this.message, {this.status, this.code});
+
+  @override
+  String toString() => message;
 }
