@@ -55,6 +55,9 @@ class _ManagerUtilityReadingScreenState extends State<ManagerUtilityReadingScree
   late String _billingMonth;
   bool _bulkLoading = false;
 
+  /// roomId -> các serviceId mà phòng đã đăng ký.
+  Map<int, Set<int>> _roomServiceIds = {};
+
   @override
   void initState() {
     super.initState();
@@ -85,8 +88,23 @@ class _ManagerUtilityReadingScreenState extends State<ManagerUtilityReadingScree
       final roomsRes = await RoomService.list(_selectedMotelId!, size: 200);
       final servicesRes = await ServiceService.list(_selectedMotelId!);
       final readingsRes = await MeterReadingService.list(size: 500);
+
+      // Chỉ ghi chỉ số cho dịch vụ mà phòng đã đăng ký: lấy danh sách dịch vụ theo từng phòng đang ở.
+      final registered = <int, Set<int>>{};
+      await Future.wait(roomsRes.content
+          .where((r) => !['EMPTY', 'AVAILABLE', 'OUT_OF_BUSINESS'].contains(r.status))
+          .map((r) async {
+        try {
+          final svcs = await ServiceService.listByRoom(_selectedMotelId!, r.hashid.isNotEmpty ? r.hashid : r.id);
+          registered[r.id] = svcs.map((s) => s.id).toSet();
+        } catch (_) {
+          // Không lấy được thì không lọc phòng này (backend vẫn kiểm tra khi gửi).
+        }
+      }));
+
       if (mounted) {
         setState(() {
+          _roomServiceIds = registered;
           _rooms = roomsRes.content;
           _services = servicesRes.where((s) => ['METERED', 'TIERED', 'PER_QUANTITY', 'PER_INDEX'].contains(s.chargeType)).toList();
           _readings = readingsRes.content;
@@ -104,7 +122,10 @@ class _ManagerUtilityReadingScreenState extends State<ManagerUtilityReadingScree
     for (final room in _rooms) {
       if (['EMPTY', 'AVAILABLE', 'OUT_OF_BUSINESS'].contains(room.status)) continue;
       final cells = <_RoomServiceCell>[];
+      final registeredIds = _roomServiceIds[room.id];
       for (final svc in _services) {
+        // Ẩn dịch vụ phòng chưa đăng ký để khỏi báo lỗi khi ghi chỉ số.
+        if (registeredIds != null && !registeredIds.contains(svc.id)) continue;
         MeterReadingResult? currentReading;
         for (final r in _readings) {
           if (r.roomId == room.id && r.serviceId == svc.id && r.billingMonth == targetMonth) {
@@ -119,6 +140,8 @@ class _ManagerUtilityReadingScreenState extends State<ManagerUtilityReadingScree
         final oldReading = pastApproved.isNotEmpty ? (pastApproved.first.newReading ?? 0) : 0.0;
         cells.add(_RoomServiceCell(serviceId: svc.id, serviceName: svc.name, oldReading: oldReading, currentReading: currentReading));
       }
+      // Phòng không đăng ký dịch vụ đo đếm nào thì ẩn luôn khỏi mục ghi chỉ số.
+      if (cells.isEmpty) continue;
       result.add(_RoomRow(roomId: room.id, roomNumber: room.roomNumber, services: cells));
     }
     return result;

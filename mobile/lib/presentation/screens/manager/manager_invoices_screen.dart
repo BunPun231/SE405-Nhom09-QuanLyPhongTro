@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/services/invoice_service.dart';
 import '../../../core/services/motel_service.dart';
+import '../../widgets/viet_qr_payment_sheet.dart';
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 String _fmt(double v) => v.toStringAsFixed(0).replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]}.');
@@ -280,6 +281,13 @@ class _ManagerInvoicesScreenState extends State<ManagerInvoicesScreen> {
               const SizedBox(height: 10),
               Row(mainAxisAlignment: MainAxisAlignment.end, children: [
                 OutlinedButton.icon(
+                  onPressed: () => _showQr(inv),
+                  icon: const Icon(Icons.qr_code_2_rounded, size: 14),
+                  label: const Text('Mã QR', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                  style: OutlinedButton.styleFrom(foregroundColor: AppColors.primary, side: const BorderSide(color: AppColors.primary), padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4), minimumSize: Size.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8))),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton.icon(
                   onPressed: () => _showPaymentSheet(inv),
                   icon: const Icon(Icons.credit_card_rounded, size: 14),
                   label: const Text('Thu tiền', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
@@ -291,6 +299,10 @@ class _ManagerInvoicesScreenState extends State<ManagerInvoicesScreen> {
         ),
       ),
     );
+  }
+
+  void _showQr(InvoiceResult inv) {
+    VietQrPaymentSheet.show(context, invoiceId: inv.id, onSuccess: _loadInvoices);
   }
 
   void _showDetailSheet(InvoiceResult inv) {
@@ -331,6 +343,14 @@ class _ManagerInvoicesScreenState extends State<ManagerInvoicesScreen> {
               const SizedBox(height: 20),
               // Action
               if (inv.status == 'PENDING' || inv.status == 'PARTIAL')
+                SizedBox(width: double.infinity, child: OutlinedButton.icon(
+                  onPressed: () { Navigator.pop(ctx); _showQr(inv); },
+                  icon: const Icon(Icons.qr_code_2_rounded),
+                  label: const Text('Mã QR thanh toán', style: TextStyle(fontWeight: FontWeight.bold)),
+                  style: OutlinedButton.styleFrom(foregroundColor: AppColors.primary, side: const BorderSide(color: AppColors.primary), padding: const EdgeInsets.symmetric(vertical: 14), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+                )),
+              if (inv.status == 'PENDING' || inv.status == 'PARTIAL') const SizedBox(height: 10),
+              if (inv.status == 'PENDING' || inv.status == 'PARTIAL')
                 SizedBox(width: double.infinity, child: ElevatedButton.icon(
                   onPressed: () { Navigator.pop(ctx); _showPaymentSheet(inv); },
                   icon: const Icon(Icons.credit_card_rounded),
@@ -352,7 +372,7 @@ class _ManagerInvoicesScreenState extends State<ManagerInvoicesScreen> {
                       ],
                     ));
                     if (confirm == true) {
-                      try { await InvoiceService.delete(inv.id); _loadInvoices(); _showSnack('Đã hủy hóa đơn.'); } catch (e) { _showSnack('Lỗi: $e'); }
+                      try { await InvoiceService.delete(inv.id); _loadInvoices(); _showSnack('Đã hủy hóa đơn.'); } catch (e) { _showSnack('Lỗi: ${e.toString().replaceFirst('Exception: ', '')}'); }
                     }
                   },
                   icon: const Icon(Icons.cancel_outlined, size: 18),
@@ -451,7 +471,7 @@ class _ManagerInvoicesScreenState extends State<ManagerInvoicesScreen> {
                     await PaymentService.pay(invoiceId: inv.id, amount: amount, paymentMethod: paymentMethod);
                     _loadInvoices();
                     _showSnack('Đã thu tiền thành công!', success: true);
-                  } catch (e) { _showSnack('Lỗi: $e'); }
+                  } catch (e) { _showSnack('Lỗi: ${e.toString().replaceFirst('Exception: ', '')}'); }
                 },
                 style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 14), elevation: 0, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
                 child: const Text('Xác nhận thu tiền', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
@@ -529,7 +549,7 @@ class _ManagerInvoicesScreenState extends State<ManagerInvoicesScreen> {
                       setS(() { loading = false; success = true; });
                     } catch (e) {
                       setS(() => loading = false);
-                      if (mounted) _showSnack('Lỗi: $e');
+                      if (mounted) _showSnack('Lỗi: ${e.toString().replaceFirst('Exception: ', '')}');
                     }
                   },
                   style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 14), elevation: 0, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
