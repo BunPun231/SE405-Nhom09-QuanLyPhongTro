@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
@@ -36,6 +37,24 @@ class _FaceRegisterScreenState extends State<FaceRegisterScreen>
   int _captureCount = 0;
   bool _poseWarning = false;
   bool _isStableValidPose = false;
+  bool _isSubmitting = false;
+  Face? _lastValidFace;
+  List<Uint8List>? _lastValidPlaneBytes;
+  List<int>? _lastValidBytesPerRow;
+  List<int>? _lastValidBytesPerPixel;
+  int? _lastValidWidth;
+  int? _lastValidHeight;
+  DateTime? _lastValidCaptureTime;
+
+  bool _isCacheFresh() {
+    if (_lastValidCaptureTime == null ||
+        _lastValidFace == null ||
+        _lastValidPlaneBytes == null) {
+      return false;
+    }
+    return DateTime.now().difference(_lastValidCaptureTime!) <
+        const Duration(milliseconds: 500);
+  }
   Timer? _holdTimer;
   Timer? _gracePeriodTimer;
   bool _isInitializing = false;
@@ -252,6 +271,14 @@ class _FaceRegisterScreenState extends State<FaceRegisterScreen>
           final isPoseAndAngleValid = poseValid && _isTargetAngle(yaw);
 
           if (isPoseAndAngleValid && faces.isNotEmpty) {
+            _lastValidFace = primary;
+            _lastValidPlaneBytes = image.planes.map((p) => Uint8List.fromList(p.bytes)).toList();
+            _lastValidBytesPerRow = image.planes.map((p) => p.bytesPerRow).toList();
+            _lastValidBytesPerPixel = image.planes.map((p) => p.bytesPerPixel ?? 1).toList();
+            _lastValidWidth = image.width;
+            _lastValidHeight = image.height;
+            _lastValidCaptureTime = DateTime.now();
+
             _gracePeriodTimer?.cancel();
             _gracePeriodTimer = null;
             if (!_isStableValidPose) {
@@ -462,30 +489,71 @@ class _FaceRegisterScreenState extends State<FaceRegisterScreen>
   }
 
   Future<void> _register() async {
-    if (_detectedFaces.isEmpty ||
-        _lastCameraImage == null ||
-        _lastDetectedFrame == null) {
-      debugPrint('[FACE REGISTER] Cannot register: no face/image');
+    if (_isSubmitting) return;
+
+    Face? faceToUse = _detectedFaces.firstOrNull;
+    List<Uint8List>? planeBytes = _lastValidPlaneBytes;
+    List<int>? bytesPerRow = _lastValidBytesPerRow;
+    List<int>? bytesPerPixel = _lastValidBytesPerPixel;
+    int? width = _lastValidWidth;
+    int? height = _lastValidHeight;
+
+    if ((faceToUse == null || planeBytes == null) && _isCacheFresh()) {
+      faceToUse = _lastValidFace;
+      planeBytes = _lastValidPlaneBytes;
+      bytesPerRow = _lastValidBytesPerRow;
+      bytesPerPixel = _lastValidBytesPerPixel;
+      width = _lastValidWidth;
+      height = _lastValidHeight;
+    }
+
+    if (faceToUse == null || planeBytes == null || width == null || height == null) {
+      debugPrint('[FACE REGISTER] Cannot register: no valid face/image cache');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Vui lòng giữ khuôn mặt ổn định trước khi bấm')));
+      }
       return;
     }
-    final face = _detectedFaces.first;
-    final cameraImage = _lastCameraImage!;
+
     final camera = _cameraDescription;
     final controller = _controller;
     if (camera == null || controller == null) {
       throw StateError('Camera not initialized');
     }
 
-    if (!FaceRecognitionService.isValidHeadPose(face)) {
+    setState(() => _isSubmitting = true);
+    try {
+      _capturedEmbeddings.clear();
+      _captureCount = 0;
+      final rotation = FaceDetectorService.rotationForCamera(
+        camera,
+        controller.value.deviceOrientation,
+      );
+      final embedding = await FaceRecognitionService.extractEmbeddingFromBytes(
+        planeBytes: planeBytes,
+        bytesPerRow: bytesPerRow ?? [],
+        bytesPerPixel: bytesPerPixel ?? [],
+        width: width,
+        height: height,
+        faceBoundingBox: faceToUse.boundingBox,
+        face: faceToUse,
+        rotation: rotation,
+      );
+      _capturedEmbeddings.add(embedding);
+      _captureCount = _capturedEmbeddings.length;
+      if (_captureCount >= _requiredCaptures) {
+        await _finalizeRegistration();
+      }
+    } catch (e) {
+      debugPrint('[FACE REGISTER] Register error: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Vui lòng nhìn thẳng vào camera')));
+            SnackBar(content: Text('Lỗi đăng ký: $e'), backgroundColor: Colors.red));
       }
-      return;
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
     }
-    _capturedEmbeddings.clear();
-    _captureCount = 0;
-    await _captureAngle(face, cameraImage, camera, controller);
   }
 
   @override
@@ -577,10 +645,13 @@ class _FaceRegisterScreenState extends State<FaceRegisterScreen>
               left: 20,
               right: 20,
               child: ElevatedButton.icon(
-                onPressed:
-                    (_isStableValidPose && !_isProcessing) ? _register : null,
+                onPressed: ((_isStableValidPose || _isCacheFresh()) && !_isSubmitting)
+                    ? _register
+                    : null,
                 icon: const Icon(Icons.camera_alt),
-                label: const Text('Xác nhận đăng ký'),
+                label: _isSubmitting
+                    ? const Text('Đang đăng ký...')
+                    : const Text('Xác nhận đăng ký'),
               ),
             ),
           if (isStandard && _captureCount < _requiredCaptures)

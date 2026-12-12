@@ -87,8 +87,12 @@ class FaceRecognitionService {
     };
   }
 
-  static Future<List<double>> extractEmbedding({
-    required CameraImage cameraImage,
+  static Future<List<double>> extractEmbeddingFromBytes({
+    required List<Uint8List> planeBytes,
+    required List<int> bytesPerRow,
+    required List<int> bytesPerPixel,
+    required int width,
+    required int height,
     required Rect faceBoundingBox,
     required Face face,
     required InputImageRotation rotation,
@@ -96,7 +100,7 @@ class FaceRecognitionService {
     await initialize();
     final interpreter = _interpreter;
     if (interpreter == null) {
-      print('[TFLITE ERROR] extractEmbedding called before interpreter was ready');
+      print('[TFLITE ERROR] extractEmbeddingFromBytes called before interpreter was ready');
       throw Exception('TFLite interpreter not initialized');
     }
     if (faceBoundingBox.isEmpty ||
@@ -110,14 +114,25 @@ class FaceRecognitionService {
       throw StateError('Invalid face bounding box');
     }
 
-    final imageSize = Size(cameraImage.width.toDouble(), cameraImage.height.toDouble());
+    final imageSize = Size(width.toDouble(), height.toDouble());
     final imageBounds = Rect.fromLTWH(0, 0, imageSize.width, imageSize.height);
     final sourceBox = faceBoundingBox.intersect(imageBounds);
     if (sourceBox.isEmpty) {
       throw StateError('Face bounding box is outside the source image: $faceBoundingBox');
     }
 
-    final cameraData = _extractCameraImageData(cameraImage);
+    final cameraData = {
+      'width': width,
+      'height': height,
+      'yPlane': planeBytes[0],
+      'yRowStride': bytesPerRow[0],
+      'uPlane': planeBytes[1],
+      'uRowStride': bytesPerRow[1],
+      'uPixelStride': bytesPerPixel[1],
+      'vPlane': planeBytes[2],
+      'vRowStride': bytesPerRow[2],
+      'vPixelStride': bytesPerPixel[2],
+    };
     final eyeLandmarks = _extractEyeLandmarks(face, imageSize);
 
     final Float32List input = await compute(_preprocessImageIsolate, {
@@ -135,15 +150,6 @@ class FaceRecognitionService {
     final inputTensor = interpreter.getInputTensor(0);
     final outputTensor = interpreter.getOutputTensor(0);
     final inputShape = inputTensor.shape;
-    final outputShape = outputTensor.shape;
-    print(
-      '[TFLITE INPUT] shape=$inputShape type=${inputTensor.type} '
-      'values=${input.length} expected=${inputShape.fold<int>(1, (a, b) => a * b)}',
-    );
-    print(
-      '[TFLITE OUTPUT] shape=$outputShape type=${outputTensor.type}',
-    );
-
     final expectedInputValues = inputShape.fold<int>(1, (a, b) => a * b);
     if (inputTensor.type != TensorType.float32 ||
         inputShape.length != 4 ||
@@ -159,9 +165,7 @@ class FaceRecognitionService {
     }
 
     final output = List<double>.filled(EMBEDDING_SIZE, 0.0).reshape([1, EMBEDDING_SIZE]);
-    print('[TFLITE] Running inference');
     interpreter.run(input.reshape([1, INPUT_SIZE, INPUT_SIZE, 3]), output);
-    print('[TFLITE] Inference completed');
 
     final embedding = List<double>.from(output[0]);
     if (embedding.length != EMBEDDING_SIZE) {
@@ -169,6 +173,23 @@ class FaceRecognitionService {
     }
 
     return normalizeEmbedding(embedding);
+  }
+  static Future<List<double>> extractEmbedding({
+    required CameraImage cameraImage,
+    required Rect faceBoundingBox,
+    required Face face,
+    required InputImageRotation rotation,
+  }) async {
+    return extractEmbeddingFromBytes(
+      planeBytes: cameraImage.planes.map((p) => p.bytes).toList(),
+      bytesPerRow: cameraImage.planes.map((p) => p.bytesPerRow).toList(),
+      bytesPerPixel: cameraImage.planes.map((p) => p.bytesPerPixel ?? 1).toList(),
+      width: cameraImage.width,
+      height: cameraImage.height,
+      faceBoundingBox: faceBoundingBox,
+      face: face,
+      rotation: rotation,
+    );
   }
 
   static List<double> normalizeEmbedding(List<double> embedding) {

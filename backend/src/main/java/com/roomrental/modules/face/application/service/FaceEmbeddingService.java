@@ -5,7 +5,9 @@ import com.roomrental.modules.face.domain.model.FaceRecord;
 import com.roomrental.modules.face.infrastructure.persistence.FaceEmbeddingEntity;
 import com.roomrental.modules.face.infrastructure.persistence.FaceEmbeddingJpaRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -16,6 +18,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class FaceEmbeddingService {
@@ -32,6 +35,7 @@ public class FaceEmbeddingService {
      * Register 1 (quick) or 3 (standard) embeddings for a user.
      * Replaces all existing templates for that user.
      */
+    @Transactional
     public List<FaceRecord> register(String userId, String name, List<List<Double>> embeddings) {
         if (userId == null || userId.isBlank()) {
             throw new IllegalArgumentException("userId is required");
@@ -62,8 +66,10 @@ public class FaceEmbeddingService {
         List<FaceRecord> saved = new ArrayList<>();
 
         try {
-            // Soft-delete old templates, then persist the new set
+            // Soft-delete old templates, flush, then persist the new set
             faceEmbeddingRepository.softDeleteAllByUserId(userUuid);
+            faceEmbeddingRepository.flush();
+            log.info("[FACE] Soft-deleted old templates for user: {}", userUuid);
 
             for (int i = 0; i < arrays.size(); i++) {
                 List<Double> embList = Arrays.stream(arrays.get(i)).boxed().toList();

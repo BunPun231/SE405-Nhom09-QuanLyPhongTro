@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:camera/camera.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
@@ -26,6 +27,8 @@ class _GateAccessScanScreenState extends State<GateAccessScanScreen>
   bool _isInitializing = false;
   bool _isTearingDown = false;
   bool _pendingSetup = false;
+  bool _isRecognizing = false;
+  DateTime _lastRecognizedAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   @override
   void initState() {
@@ -130,76 +133,108 @@ class _GateAccessScanScreenState extends State<GateAccessScanScreen>
     if (!mounted || controller != _controller) return;
     try {
       await controller.startImageStream((image) async {
-      if (!mounted || controller != _controller) return;
-      if (_isProcessingFrame) return;
-      if (DateTime.now().difference(_lastProcessedAt) <
-          const Duration(milliseconds: 90)) {
-        return;
-      }
-      _lastProcessedAt = DateTime.now();
-      _isProcessingFrame = true;
-      try {
-        final camera = _cameraDescription;
-        if (camera == null) return;
-        final rotation = FaceDetectorService.rotationForCamera(
-          camera,
-          controller.value.deviceOrientation,
-        );
-        final inputImage = FaceDetectorService.fromCameraImage(
-          image: image,
-          camera: camera,
-          deviceOrientation: controller.value.deviceOrientation,
-        );
-        final faces = await FaceDetectorService.detectFaces(inputImage);
-        if (faces.isEmpty) {
-          if (mounted &&
-              DateTime.now().difference(_lastFaceDetectedAt) >
-                  const Duration(milliseconds: 300)) {
-            setState(() {
-              _results = [];
-              _overlayBox = null;
-              _hasCompletedFaceScan = false;
-            });
-          }
+        if (!mounted || controller != _controller) return;
+        if (_isProcessingFrame) return;
+        if (DateTime.now().difference(_lastProcessedAt) <
+            const Duration(milliseconds: 60)) {
           return;
         }
-        List<_FaceResult> results = [];
-        bool poseWarning = false;
-        for (final face in faces) {
-          if (!FaceRecognitionService.isValidHeadPose(face)) {
-            poseWarning = true;
-            results.add(_FaceResult(face, null, poseWarning: true));
-            continue;
+        _lastProcessedAt = DateTime.now();
+        _isProcessingFrame = true;
+        try {
+          final camera = _cameraDescription;
+          if (camera == null) return;
+          final rotation = FaceDetectorService.rotationForCamera(
+            camera,
+            controller.value.deviceOrientation,
+          );
+          final inputImage = FaceDetectorService.fromCameraImage(
+            image: image,
+            camera: camera,
+            deviceOrientation: controller.value.deviceOrientation,
+          );
+          final faces = await FaceDetectorService.detectFaces(inputImage);
+          if (faces.isEmpty) {
+            if (mounted &&
+                DateTime.now().difference(_lastFaceDetectedAt) >
+                    const Duration(milliseconds: 300)) {
+              setState(() {
+                _results = [];
+                _overlayBox = null;
+                _hasCompletedFaceScan = false;
+                _poseWarning = false;
+              });
+            }
+            return;
           }
-          final embedding = await FaceRecognitionService.extractEmbedding(
-            cameraImage: image,
-            faceBoundingBox: face.boundingBox,
-            face: face,
-            rotation: rotation,
-          );
-          final match = await FaceRecognitionService.recognizeFace(embedding);
-          results.add(_FaceResult(face, match));
-        }
-        if (mounted) {
-          final newBox = FaceDetectorService.scaleBoundingBox(
-            face: faces.first,
-            imageSize: Size(image.width.toDouble(), image.height.toDouble()),
-            screenSize: MediaQuery.sizeOf(context),
-            rotation: FaceDetectorService.rotationForCamera(
-              camera,
-              controller.value.deviceOrientation,
-            ),
-            mirrorX: camera.lensDirection == CameraLensDirection.front,
-          );
-          _overlayBox = _smoothBox(newBox);
+
           _lastFaceDetectedAt = DateTime.now();
-          setState(() {
-            _results = results;
-            _poseWarning = poseWarning;
-            _hasCompletedFaceScan = faces.isNotEmpty;
-          });
-        }
-      } catch (e) {
+          final primary = faces.first;
+          final poseValid = FaceRecognitionService.isValidHeadPose(primary);
+
+          if (mounted) {
+            final newBox = FaceDetectorService.scaleBoundingBox(
+              face: primary,
+              imageSize: Size(image.width.toDouble(), image.height.toDouble()),
+              screenSize: MediaQuery.sizeOf(context),
+              rotation: rotation,
+              mirrorX: camera.lensDirection == CameraLensDirection.front,
+            );
+            setState(() {
+              _overlayBox = _smoothBox(newBox);
+              _poseWarning = !poseValid;
+              _hasCompletedFaceScan = faces.isNotEmpty;
+              if (!poseValid) {
+                _results = faces.map((f) => _FaceResult(f, null, poseWarning: true)).toList();
+              }
+            });
+          }
+
+          // Trigger asynchronous background recognition if pose is valid and throttle interval passed
+          if (poseValid && !_isRecognizing && DateTime.now().difference(_lastRecognizedAt) >= const Duration(milliseconds: 300)) {
+            _isRecognizing = true;
+            _lastRecognizedAt = DateTime.now();
+
+            final planeBytes = image.planes.map((p) => Uint8List.fromList(p.bytes)).toList();
+            final bytesPerRow = image.planes.map((p) => p.bytesPerRow).toList();
+            final bytesPerPixel = image.planes.map((p) => p.bytesPerPixel ?? 1).toList();
+            final width = image.width;
+            final height = image.height;
+
+            Future.microtask(() async {
+              try {
+                List<_FaceResult> results = [];
+                for (final face in faces) {
+                  if (!FaceRecognitionService.isValidHeadPose(face)) {
+                    results.add(_FaceResult(face, null, poseWarning: true));
+                    continue;
+                  }
+                  final embedding = await FaceRecognitionService.extractEmbeddingFromBytes(
+                    planeBytes: planeBytes,
+                    bytesPerRow: bytesPerRow,
+                    bytesPerPixel: bytesPerPixel,
+                    width: width,
+                    height: height,
+                    faceBoundingBox: face.boundingBox,
+                    face: face,
+                    rotation: rotation,
+                  );
+                  final match = await FaceRecognitionService.recognizeFace(embedding);
+                  results.add(_FaceResult(face, match));
+                }
+                if (mounted) {
+                  setState(() {
+                    _results = results;
+                  });
+                }
+              } catch (e) {
+                debugPrint('Background recognition error: $e');
+              } finally {
+                _isRecognizing = false;
+              }
+            });
+          }
+        } catch (e) {
           debugPrint('Scan error: $e');
         } finally {
           _isProcessingFrame = false;
