@@ -244,16 +244,28 @@ class _FaceRegisterScreenState extends State<FaceRegisterScreen>
           if (_poseWarning != !poseValid) {
             setState(() => _poseWarning = !poseValid);
           }
-          // Debounce: enable immediately on valid, grace period 350ms on temporary lost detect
-          if (poseValid && faces.isNotEmpty) {
+          // Debounce: enable immediately on valid & target angle, grace period 400ms on temporary lost detect or slight angle fluctuation
+          final yaw = primary.headEulerAngleY ?? 0;
+          final pitch = primary.headEulerAngleX ?? 0;
+          final isHardInvalid = yaw.abs() > 25.0 || pitch.abs() > 15.0;
+          final isNearValid = yaw.abs() <= 18.0 && pitch.abs() <= 12.0;
+          final isPoseAndAngleValid = poseValid && _isTargetAngle(yaw);
+
+          if (isPoseAndAngleValid && faces.isNotEmpty) {
             _gracePeriodTimer?.cancel();
             _gracePeriodTimer = null;
             if (!_isStableValidPose) {
               setState(() => _isStableValidPose = true);
             }
-          } else if (faces.isEmpty && _isStableValidPose) {
+          } else if (isHardInvalid) {
+            _gracePeriodTimer?.cancel();
+            _gracePeriodTimer = null;
+            if (_isStableValidPose) {
+              setState(() => _isStableValidPose = false);
+            }
+          } else if (_isStableValidPose && (faces.isEmpty || (!isPoseAndAngleValid && isNearValid))) {
             if (_gracePeriodTimer == null) {
-              _gracePeriodTimer = Timer(const Duration(milliseconds: 350), () {
+              _gracePeriodTimer = Timer(const Duration(milliseconds: 400), () {
                 if (mounted) setState(() => _isStableValidPose = false);
                 _gracePeriodTimer = null;
               });
@@ -297,11 +309,11 @@ class _FaceRegisterScreenState extends State<FaceRegisterScreen>
 
   bool _isTargetAngle(double yaw) {
     if (_enrollmentMode == EnrollmentMode.quick) {
-      return yaw.abs() <= 10.0;
+      return yaw.abs() <= 14.0;
     }
     switch (_captureCount) {
       case 0:
-        return yaw.abs() <= 10.0;
+        return yaw.abs() <= 14.0;
       case 1:
         return yaw >= 8.0 && yaw <= 22.0;
       case 2:

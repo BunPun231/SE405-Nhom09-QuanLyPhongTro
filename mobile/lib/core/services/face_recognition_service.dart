@@ -183,8 +183,8 @@ class FaceRecognitionService {
 
   // Head pose and validation constants
   static const double MAX_HEAD_YAW = 25.0;
-  static const double MIN_HEAD_PITCH = -10.0;
-  static const double MAX_HEAD_PITCH = 10.0;
+  static const double MIN_HEAD_PITCH = -12.0;
+  static const double MAX_HEAD_PITCH = 12.0;
 
   static bool isValidHeadPose(Face face) {
     final yaw = face.headEulerAngleY;

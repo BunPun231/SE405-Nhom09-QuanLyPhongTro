@@ -65,6 +65,7 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
     final confirmed = await showDialog<bool>(
       context: ctx,
       builder: (dialogCtx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         title: const Text('Xác nhận xóa khuôn mặt'),
         content: Text(
           'Xóa toàn bộ dữ liệu khuôn mặt của "$name"?\n\n'
@@ -75,9 +76,9 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
             onPressed: () => Navigator.pop(dialogCtx, false),
             child: const Text('Hủy'),
           ),
-          TextButton(
+          ElevatedButton(
             onPressed: () => Navigator.pop(dialogCtx, true),
-            style: TextButton.styleFrom(foregroundColor: AppColors.danger),
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.danger),
             child: const Text('Xóa'),
           ),
         ],
@@ -86,18 +87,30 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
 
     if (confirmed != true) return;
 
+    final messenger = ScaffoldMessenger.of(context);
+    if (!mounted) return;
+    Navigator.pop(ctx); // Close detail modal sheet first
+
     try {
       await FaceRecognitionService.deleteFace(userId);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Đã xóa khuôn mặt của $name')),
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Đã xóa dữ liệu khuôn mặt của $name'),
+          backgroundColor: AppColors.success,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
       );
+      _loadResidents();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      messenger.showSnackBar(
         SnackBar(
           content: Text('Lỗi khi xóa khuôn mặt: $e'),
           backgroundColor: AppColors.danger,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         ),
       );
     }
