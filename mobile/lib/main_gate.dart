@@ -16,6 +16,7 @@ void main() async {
   
   // Initialize face recognition service
   await FaceRecognitionService.initialize();
+  await FaceRecognitionService.clearLegacyEmbeddings();
   await FaceRecognitionService.preloadFaces();
   
   runApp(const GateKioskApp());

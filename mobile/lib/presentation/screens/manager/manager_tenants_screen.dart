@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/services/resident_service.dart';
 import '../../../core/services/invoice_service.dart';
+import '../../../core/services/face_recognition_service.dart';
 import '../tenant/face_register_screen.dart';
 
 class ManagerTenantsScreen extends StatefulWidget {
@@ -53,6 +54,65 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
       debugPrint('Error loading residents: $e');
     } finally {
       if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _confirmDeleteFace(
+    BuildContext ctx,
+    String userId,
+    String name,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: ctx,
+      builder: (dialogCtx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text('Xác nhận xóa khuôn mặt'),
+        content: Text(
+          'Xóa toàn bộ dữ liệu khuôn mặt của "$name"?\n\n'
+          'Khách thuê sẽ KHÔNG thể mở cổng bằng nhận diện khuôn mặt cho tới khi đăng ký lại.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, false),
+            child: const Text('Hủy'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(dialogCtx, true),
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.danger),
+            child: const Text('Xóa'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    final messenger = ScaffoldMessenger.of(context);
+    if (!mounted) return;
+    Navigator.pop(ctx); // Close detail modal sheet first
+
+    try {
+      await FaceRecognitionService.deleteFace(userId);
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Đã xóa dữ liệu khuôn mặt của $name'),
+          backgroundColor: AppColors.success,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+      );
+      _loadResidents();
+    } catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Lỗi khi xóa khuôn mặt: $e'),
+          backgroundColor: AppColors.danger,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+      );
     }
   }
 
@@ -189,6 +249,21 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
                         },
                         icon: const Icon(Icons.face_retouching_natural_rounded),
                         label: const Text('Đăng ký khuôn mặt mở cổng'),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: () =>
+                            _confirmDeleteFace(detailCtx, resident.userId, resident.fullName),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.danger,
+                          side: BorderSide(
+                              color: AppColors.danger.withValues(alpha: 0.6)),
+                        ),
+                        icon: const Icon(Icons.face_retouching_off_rounded),
+                        label: const Text('Xóa / Vô hiệu hóa khuôn mặt'),
                       ),
                     ),
                     const SizedBox(height: 16),
@@ -657,16 +732,14 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
     if (url == null || url.isEmpty) {
       return Container(
         height: 90,
+        alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: const Color(0xFFF1F5F9),
+          color: const Color(0xFFF8FAFC),
           borderRadius: BorderRadius.circular(12),
           border: Border.all(color: const Color(0xFFE2E8F0)),
         ),
-        child: const Center(
-          child: Text('Chưa có ảnh',
-              style:
-                  TextStyle(fontSize: 11, color: AppColors.textSecondaryLight)),
-        ),
+        child: const Text('Chưa có ảnh',
+            style: TextStyle(fontSize: 12, color: AppColors.textSecondaryLight)),
       );
     }
 
@@ -704,6 +777,8 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
       ),
     );
   }
+
+
 
   Widget _buildDetailRow(IconData icon, String label, String value) {
     return Row(

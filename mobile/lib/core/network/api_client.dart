@@ -274,12 +274,12 @@ class ApiClient {
   static Future<dynamic> registerFaceVector({
     required String userId,
     required String name,
-    required List<double> embedding,
+    required List<List<double>> embeddings,
   }) async {
     final payload = {
       'userId': userId,
       'name': name,
-      'embedding': embedding,
+      'embeddings': embeddings,
     };
 
     try {
@@ -287,6 +287,10 @@ class ApiClient {
     } on Exception {
       return await post('/api/faces', body: payload);
     }
+  }
+
+  static Future<void> deleteFaceVector(String userId) async {
+    await delete('/api/faces/$userId');
   }
 
   static Future<List<Map<String, dynamic>>> getFaceVectors() async {
