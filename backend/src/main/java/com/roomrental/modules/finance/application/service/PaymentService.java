@@ -37,18 +37,21 @@ public class PaymentService {
     private final ContractRepository contractRepository;
     private final ResidentBalanceRepository residentBalanceRepository;
     private final ApplicationEventPublisher eventPublisher;
+    private final SettlementService settlementService;
 
     public PaymentService(
             TransactionRepository transactionRepository,
             InvoiceRepository invoiceRepository,
             ContractRepository contractRepository,
             ResidentBalanceRepository residentBalanceRepository,
-            ApplicationEventPublisher eventPublisher) {
+            ApplicationEventPublisher eventPublisher,
+            SettlementService settlementService) {
         this.transactionRepository = transactionRepository;
         this.invoiceRepository = invoiceRepository;
         this.contractRepository = contractRepository;
         this.residentBalanceRepository = residentBalanceRepository;
         this.eventPublisher = eventPublisher;
+        this.settlementService = settlementService;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -261,7 +264,13 @@ public class PaymentService {
     private BigDecimal handleInvoicePayment(Invoice invoice, BigDecimal amount) {
         BigDecimal overpaid = invoice.applyPayment(amount);
         invoiceRepository.save(invoice);
-        
+
+        // Auto-finalize contract when a SETTLEMENT invoice becomes fully paid
+        if (invoice.getInvoiceType() == Invoice.InvoiceType.SETTLEMENT
+                && invoice.getStatus() == Invoice.InvoiceStatus.PAID) {
+            settlementService.autoFinalizeSettlementPayment(invoice.getContractId(), invoice.getId());
+        }
+
         if (overpaid.compareTo(BigDecimal.ZERO) > 0) {
             contractRepository.findByIdAndTenantId(invoice.getContractId(), invoice.getTenantId())
                 .ifPresent(contract -> {

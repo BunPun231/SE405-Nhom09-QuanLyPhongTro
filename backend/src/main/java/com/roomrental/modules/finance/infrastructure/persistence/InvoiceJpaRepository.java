@@ -27,7 +27,8 @@ public interface InvoiceJpaRepository extends JpaRepository<InvoiceEntity, Long>
            "AND (:statusEnum IS NULL OR i.status = :statusEnum) " +
            "AND (CAST(:monthStart AS date) IS NULL " +
            "     OR (i.billingMonth >= :monthStart AND i.billingMonth < :monthEnd) " +
-           "     OR (i.invoiceType = 'SETTLEMENT' AND i.billingMonth IS NULL AND i.createdAt >= :monthStartDateTime AND i.createdAt < :monthEndDateTime))")
+           "     OR (i.invoiceType = 'SETTLEMENT' AND i.billingMonth IS NULL AND i.createdAt >= :monthStartDateTime AND i.createdAt < :monthEndDateTime)) " +
+           "ORDER BY i.createdAt DESC, i.id DESC")
     Page<InvoiceEntity> findByFilters(@Param("tenantId") UUID tenantId,
                                     @Param("statusEnum") com.roomrental.modules.finance.domain.model.Invoice.InvoiceStatus statusEnum,
                                     @Param("monthStart") LocalDate monthStart,
@@ -40,7 +41,8 @@ public interface InvoiceJpaRepository extends JpaRepository<InvoiceEntity, Long>
            "AND (:statusEnum IS NULL OR i.status = :statusEnum) " +
            "AND (CAST(:monthStart AS date) IS NULL " +
            "     OR (i.billingMonth >= :monthStart AND i.billingMonth < :monthEnd) " +
-           "     OR (i.invoiceType = 'SETTLEMENT' AND i.billingMonth IS NULL AND i.createdAt >= :monthStartDateTime AND i.createdAt < :monthEndDateTime))")
+           "     OR (i.invoiceType = 'SETTLEMENT' AND i.billingMonth IS NULL AND i.createdAt >= :monthStartDateTime AND i.createdAt < :monthEndDateTime)) " +
+           "ORDER BY i.createdAt DESC, i.id DESC")
     Page<InvoiceEntity> findByContractIdsAndFilters(@Param("tenantId") UUID tenantId,
                                                    @Param("contractIds") List<Long> contractIds,
                                                    @Param("statusEnum") com.roomrental.modules.finance.domain.model.Invoice.InvoiceStatus statusEnum,

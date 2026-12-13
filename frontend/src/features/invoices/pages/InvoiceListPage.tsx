@@ -512,7 +512,12 @@ export function InvoiceListPage() {
           isOpen={!!paymentInvoice}
           onClose={() => setPaymentInvoice(null)}
           invoiceId={paymentInvoice.id}
-          totalDebt={Math.round(paymentInvoice.totalAmount - (paymentInvoice.paidAmount || 0))}
+          totalAmount={paymentInvoice.totalAmount}
+          balanceDeduction={paymentInvoice.balanceDeduction}
+          totalDebt={Math.round(
+            paymentInvoice.remainingAmount ??
+            (paymentInvoice.totalAmount - (paymentInvoice.paidAmount || 0) - (paymentInvoice.balanceDeduction || 0))
+          )}
           onSuccess={() => { setPaymentInvoice(null); fetchInvoices(); }}
         />
       ) : null}

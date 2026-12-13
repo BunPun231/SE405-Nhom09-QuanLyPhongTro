@@ -194,6 +194,8 @@ public class SettlementService {
                   throw BaseException.badRequest("Hóa đơn tất toán chưa được thanh toán đầy đủ");
               }
               contract.liquidate();
+              // Deposit fully consumed to cover the settlement (contract was pending because it owed money)
+              contract.setDepositStatus(Contract.DepositStatus.DEDUCTED);
               roomRepository.findById(contract.getRoomId()).ifPresent(room -> {
                   room.setStatus(com.roomrental.modules.room.domain.model.RoomStatus.EMPTY);
                   room.setCurrentResidentsCount(0);
@@ -320,6 +322,10 @@ public class SettlementService {
 
         if (savedInvoice.getStatus() == Invoice.InvoiceStatus.PAID) {
             contract.liquidate();
+            // If deposit left over after all deductions it was refunded; otherwise fully consumed
+            contract.setDepositStatus(refundAmount.compareTo(BigDecimal.ZERO) > 0
+                ? Contract.DepositStatus.REFUNDED
+                : Contract.DepositStatus.DEDUCTED);
             roomRepository.findById(contract.getRoomId()).ifPresent(room -> {
                 room.setStatus(com.roomrental.modules.room.domain.model.RoomStatus.EMPTY);
                 room.setCurrentResidentsCount(0);
@@ -369,6 +375,39 @@ public class SettlementService {
         contract.setUpdatedAt(java.time.LocalDateTime.now());
         
         contractRepository.save(contract);
+    }
+
+    /**
+     * Auto-finalize a settlement when its SETTLEMENT invoice becomes fully PAID.
+     * Called by PaymentService after a payment completes. Idempotent, safe no-op when not applicable.
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void autoFinalizeSettlementPayment(Long contractId, Long settlementInvoiceId) {
+        Contract contract = contractRepository.findById(contractId).orElse(null);
+        if (contract == null || contract.getStatus() != Contract.ContractStatus.PENDING_LIQUIDATION) {
+            return;
+        }
+        Invoice inv = invoiceRepository.findById(settlementInvoiceId).orElse(null);
+        if (inv == null
+                || inv.getInvoiceType() != Invoice.InvoiceType.SETTLEMENT
+                || inv.getStatus() != Invoice.InvoiceStatus.PAID) {
+            return;
+        }
+
+        contract.liquidate();
+        // Pending liquidation implies the deposit was fully consumed to cover the settlement debt
+        contract.setDepositStatus(Contract.DepositStatus.DEDUCTED);
+        roomRepository.findById(contract.getRoomId()).ifPresent(room -> {
+            room.setStatus(com.roomrental.modules.room.domain.model.RoomStatus.EMPTY);
+            room.setCurrentResidentsCount(0);
+            roomRepository.save(room);
+        });
+        contract.setUpdatedAt(java.time.LocalDateTime.now());
+        contractRepository.save(contract);
+
+        eventPublisher.publishEvent(new SettlementCompletedEvent(
+            contract.getTenantId(), null, "SYSTEM", contract.getId(), "AUTO_CONFIRMED_ON_PAYMENT"
+        ));
     }
 
     private record SettlementComputation(

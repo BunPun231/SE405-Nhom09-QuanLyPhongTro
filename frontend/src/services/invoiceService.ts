@@ -13,6 +13,7 @@ export interface InvoiceResult {
   totalAmount: number;
   paidAmount: number;
   balanceDeduction: number;
+  remainingAmount?: number;
   status: "PENDING" | "PARTIAL" | "PAID" | "VOID";
   invoiceType: string;
   cancelReason?: string;
