@@ -22,4 +22,6 @@ public interface RoomRepository {
     Page<Room> findByMotelIdAndStatus(Long motelId, com.roomrental.modules.room.domain.model.RoomStatus status, Pageable pageable);
 
     boolean existsByMotelIdAndRoomNumber(Long motelId, String roomNumber);
+
+    boolean existsByMotelIdAndRoomNumberAndDeletedFalse(Long motelId, String roomNumber);
 }

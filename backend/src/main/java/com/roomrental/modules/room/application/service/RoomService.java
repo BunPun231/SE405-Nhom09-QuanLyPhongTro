@@ -81,11 +81,11 @@ public class RoomService {
     private RoomResult createInternal(Long motelId, RoomCreateCommand command) {
         Motel motel = requireMotel(motelId);
 
-        if (roomRepository.existsByMotelIdAndRoomNumber(motelId, command.roomNumber())) {
-            throw BaseException.conflict("Room number '" + command.roomNumber() + "' already exists in this motel");
+        if (roomRepository.existsByMotelIdAndRoomNumberAndDeletedFalse(motelId, command.roomNumber())) {
+            throw BaseException.conflict("Số phòng '" + command.roomNumber() + "' đã tồn tại trong khu trọ này");
         }
         if (command.floor() > motel.getTotalFloors()) {
-            throw BaseException.badRequest("Floor " + command.floor() + " exceeds motel total floors (" + motel.getTotalFloors() + ")");
+            throw BaseException.badRequest("Tầng " + command.floor() + " vượt quá số tầng của khu trọ (" + motel.getTotalFloors() + ")");
         }
 
         Room room = new Room();
@@ -153,8 +153,8 @@ public class RoomService {
 
         if (command.roomNumber() != null && !command.roomNumber().isBlank()) {
             if (!command.roomNumber().equals(room.getRoomNumber())
-                    && roomRepository.existsByMotelIdAndRoomNumber(motelId, command.roomNumber())) {
-                throw BaseException.conflict("Room number '" + command.roomNumber() + "' already exists");
+                    && roomRepository.existsByMotelIdAndRoomNumberAndDeletedFalse(motelId, command.roomNumber())) {
+                throw BaseException.conflict("Số phòng '" + command.roomNumber() + "' đã tồn tại");
             }
             room.setRoomNumber(command.roomNumber());
         }
@@ -206,7 +206,7 @@ public class RoomService {
         Room room = findRoom(motelId, roomId);
         if (room.getStatus() != RoomStatus.EMPTY) {
             throw new BaseException(HttpStatus.CONFLICT, "ROOM_NOT_EMPTY",
-                    "Can only delete rooms with EMPTY status. Current status: " + room.getStatus());
+                    "Chỉ có thể xóa phòng ở trạng thái Trống. Trạng thái hiện tại: " + room.getStatus());
         }
         room.setDeleted(true);
         roomRepository.save(room);
@@ -235,7 +235,7 @@ public class RoomService {
         try {
             return RoomStatus.valueOf(status);
         } catch (IllegalArgumentException e) {
-            throw BaseException.badRequest("Invalid room status: " + status);
+            throw BaseException.badRequest("Trạng thái phòng không hợp lệ: " + status);
         }
     }
 

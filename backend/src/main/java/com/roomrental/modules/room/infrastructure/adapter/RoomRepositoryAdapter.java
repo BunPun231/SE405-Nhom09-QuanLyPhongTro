@@ -50,4 +50,9 @@ public class RoomRepositoryAdapter implements RoomRepository {
     public boolean existsByMotelIdAndRoomNumber(Long motelId, String roomNumber) {
         return jpa.existsByMotelIdAndRoomNumber(motelId, roomNumber);
     }
+
+    @Override
+    public boolean existsByMotelIdAndRoomNumberAndDeletedFalse(Long motelId, String roomNumber) {
+        return jpa.existsByMotelIdAndRoomNumberAndDeletedFalse(motelId, roomNumber);
+    }
 }

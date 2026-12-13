@@ -42,8 +42,19 @@ export function AddRoomModal({ isOpen, onClose, onSuccess, motelId }: AddRoomMod
   useEffect(() => {
     if (!isManuallyEdited && isOpen) {
       const floorNum = parseInt(floor, 10) || 1;
-      const count = existingRooms.filter((r) => r.floor === floorNum).length;
-      const suggested = `P${floorNum}${String(count + 1).padStart(2, "0")}`;
+      const existingNumbers = new Set(
+        existingRooms.map((r) => r.roomNumber.trim().toUpperCase()),
+      );
+
+      let nextIndex = 1;
+      let suggested = `P${floorNum}${String(nextIndex).padStart(2, "0")}`;
+
+      // Tăng dần cho tới khi tìm được mã phòng chưa tồn tại
+      while (existingNumbers.has(suggested)) {
+        nextIndex++;
+        suggested = `P${floorNum}${String(nextIndex).padStart(2, "0")}`;
+      }
+
       setRoomNumber(suggested);
     }
   }, [floor, existingRooms, isManuallyEdited, isOpen]);

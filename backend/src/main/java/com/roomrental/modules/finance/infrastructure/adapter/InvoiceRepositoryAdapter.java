@@ -79,6 +79,12 @@ public class InvoiceRepositoryAdapter implements InvoiceRepository {
     }
 
     @Override
+    public Optional<Invoice> findSettlementByContractId(Long contractId) {
+        return jpaRepository.findSettlementByContractId(contractId).stream()
+                .findFirst().map(mapper::toDomain);
+    }
+
+    @Override
     public Optional<UUID> findTenantIdByInvoiceIdNative(Long invoiceId) {
         return jpaRepository.findTenantIdByInvoiceIdNative(invoiceId).map(UUID::fromString);
     }

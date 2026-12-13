@@ -13,6 +13,7 @@ import { motelService, roomService, type MotelResult, type RoomResult } from "@/
 import { residentService, type ResidentResult } from "@/services/residentService";
 import { extractError } from "@/lib/api";
 import { SettlementModal } from "../components/SettlementModal";
+import { ConfirmSettlementModal } from "../components/ConfirmSettlementModal";
 import { CreateContractModal } from "../components/CreateContractModal";
 import { ContractTemplateModal } from "../components/ContractTemplateModal";
 
@@ -405,6 +406,7 @@ function ContractCard({
   roomName,
   onViewDetail,
   onSettlement,
+  onConfirmSettlement,
   onPrint,
 }: {
   contract: ContractResult;
@@ -412,6 +414,7 @@ function ContractCard({
   roomName: string;
   onViewDetail: () => void;
   onSettlement: () => void;
+  onConfirmSettlement: () => void;
   onPrint: () => void;
 }) {
   return (
@@ -446,8 +449,24 @@ function ContractCard({
           In HD
         </Button>
         {contract.status === "ACTIVE" && (
-          <Button variant="danger" size="sm" onClick={onSettlement}>
+          <Button
+            variant="danger"
+            size="sm"
+            onClick={onSettlement}
+            disabled={contract.depositStatus === "UNPAID"}
+            title={contract.depositStatus === "UNPAID" ? "Không thể tất toán khi chưa hoàn tất thu tiền cọc" : undefined}
+          >
             Tất toán
+          </Button>
+        )}
+        {contract.status === "PENDING_LIQUIDATION" && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 border-emerald-200"
+            onClick={onConfirmSettlement}
+          >
+            Hoàn tất
           </Button>
         )}
       </div>
@@ -472,6 +491,7 @@ export function ContractListPage() {
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [selectedContract, setSelectedContract] = useState<ContractResult | null>(null);
   const [settlementContractId, setSettlementContractId] = useState<number | null>(null);
+  const [confirmSettlementContractId, setConfirmSettlementContractId] = useState<number | null>(null);
   const [viewMode, setViewMode] = useState<"table" | "grid">("table");
 
   // For listing, we need a motelId — load first available motel
@@ -688,6 +708,7 @@ export function ContractListPage() {
                 roomName={getRoomName(contract.roomId)}
                 onViewDetail={() => setSelectedContract(contract)}
                 onSettlement={() => setSettlementContractId(contract.id)}
+                onConfirmSettlement={() => setConfirmSettlementContractId(contract.id)}
                 onPrint={() => setPrintingContract(contract)}
               />
             ))}
@@ -744,23 +765,30 @@ export function ContractListPage() {
                     <TableCell>{DEPOSIT_BADGE[contract.depositStatus] ?? <Badge variant="warning">Chưa rõ</Badge>}</TableCell>
                     <TableCell>{STATUS_BADGE[contract.status] ?? <Badge>{contract.status}</Badge>}</TableCell>
                     <TableCell className="text-right space-x-2">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="text-amber-600 hover:text-amber-700 hover:bg-amber-50 border-amber-200 disabled:opacity-50 disabled:cursor-not-allowed"
-                        onClick={() => setSettlementContractId(contract.id)}
-                        disabled={contract.status === "DRAFT" || contract.depositStatus === "UNPAID"}
-                        title={
-                          contract.status === "DRAFT"
-                            ? "Không thể thanh lý hợp đồng nháp"
-                            : contract.depositStatus === "UNPAID"
-                            ? "Không thể tất toán khi chưa hoàn tất thu tiền cọc"
-                            : undefined
-                        }
-                      >
-                        <Ban size={14} className="mr-1.5" />
-                        Thanh lý
-                      </Button>
+                      {contract.status === "ACTIVE" && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="text-amber-600 hover:text-amber-700 hover:bg-amber-50 border-amber-200 disabled:opacity-50 disabled:cursor-not-allowed"
+                          onClick={() => setSettlementContractId(contract.id)}
+                          disabled={contract.depositStatus === "UNPAID"}
+                          title={contract.depositStatus === "UNPAID" ? "Không thể tất toán khi chưa hoàn tất thu tiền cọc" : undefined}
+                        >
+                          <Ban size={14} className="mr-1.5" />
+                          Tất toán
+                        </Button>
+                      )}
+                      {contract.status === "PENDING_LIQUIDATION" && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 border-emerald-200"
+                          onClick={() => setConfirmSettlementContractId(contract.id)}
+                        >
+                          <CheckCircle2 size={14} className="mr-1.5" />
+                          Hoàn tất tất toán
+                        </Button>
+                      )}
                       <Button
                         variant="outline"
                         size="sm"
@@ -833,6 +861,22 @@ export function ContractListPage() {
           }}
         />
       )}
+
+      {confirmSettlementContractId && (() => {
+        const contract = contracts.find((c) => c.id === confirmSettlementContractId);
+        if (!contract) return null;
+        return (
+          <ConfirmSettlementModal
+            isOpen
+            onClose={() => setConfirmSettlementContractId(null)}
+            contract={contract}
+            onSuccess={() => {
+              setConfirmSettlementContractId(null);
+              fetchContracts();
+            }}
+          />
+        );
+      })()}
     </div>
   );
 }

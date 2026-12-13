@@ -36,6 +36,9 @@ public interface InvoiceJpaRepository extends JpaRepository<InvoiceEntity, Long>
     @Query("SELECT i FROM FinanceInvoiceEntity i WHERE i.contractId = :contractId AND i.status IN ('PENDING', 'PARTIAL') AND i.isDeleted = false")
     List<InvoiceEntity> findUnpaidByContractId(@Param("contractId") Long contractId);
 
+    @Query("SELECT i FROM FinanceInvoiceEntity i WHERE i.contractId = :contractId AND i.invoiceType = 'SETTLEMENT' AND i.isDeleted = false ORDER BY i.id DESC")
+    List<InvoiceEntity> findSettlementByContractId(@Param("contractId") Long contractId);
+
     @Query(value = "SELECT CAST(tenant_id AS VARCHAR) FROM invoices WHERE id = :invoiceId AND is_deleted = false", nativeQuery = true)
     Optional<String> findTenantIdByInvoiceIdNative(@Param("invoiceId") Long invoiceId);
 

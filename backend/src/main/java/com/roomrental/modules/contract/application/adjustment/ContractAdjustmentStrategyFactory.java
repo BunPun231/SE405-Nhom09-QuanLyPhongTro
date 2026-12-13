@@ -20,7 +20,7 @@ public class ContractAdjustmentStrategyFactory {
     public ContractAdjustmentStrategy getStrategy(ContractAdjustmentType type) {
         ContractAdjustmentStrategy strategy = strategies.get(type);
         if (strategy == null) {
-            throw BaseException.badRequest("type: unsupported adjustment type");
+            throw BaseException.badRequest("Loại điều chỉnh không được hỗ trợ");
         }
         return strategy;
     }

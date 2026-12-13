@@ -87,7 +87,7 @@ export function SettlementModal({ isOpen, onClose, contractId, onSuccess }: Sett
   const inputClass = "w-full px-4 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-deep/30 focus:border-brand-deep transition-all bg-white";
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={`Thanh lý hợp đồng #${contractId}`} size="lg">
+    <Modal isOpen={isOpen} onClose={onClose} title={`Tất toán hợp đồng #${contractId}`} size="lg">
       {error && (
         <div className="rounded-xl bg-red-50 border border-red-100 p-3 text-sm text-red-700 mb-4">
           {error}
@@ -206,7 +206,7 @@ export function SettlementModal({ isOpen, onClose, contractId, onSuccess }: Sett
           <div className="pt-4 border-t border-slate-100 flex justify-end gap-2">
             <Button type="button" variant="outline" onClick={onClose} disabled={loading}>Hủy</Button>
             <Button type="submit" disabled={loading}>
-              {loading ? "Đang tính..." : "Tính toán thanh lý"}
+              {loading ? "Đang tính..." : "Tính toán tất toán"}
             </Button>
           </div>
         </form>
@@ -247,7 +247,7 @@ export function SettlementModal({ isOpen, onClose, contractId, onSuccess }: Sett
           <div className="pt-4 border-t border-slate-100 flex justify-end gap-2">
             <Button type="button" variant="outline" onClick={() => setStep(1)} disabled={loading}>Quay lại</Button>
             <Button onClick={handleConfirm} disabled={loading}>
-              {loading ? "Đang xử lý..." : "Xác nhận thanh lý"}
+              {loading ? "Đang xử lý..." : "Xác nhận tất toán"}
             </Button>
           </div>
         </div>

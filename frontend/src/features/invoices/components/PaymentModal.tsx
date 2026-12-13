@@ -18,7 +18,7 @@ export function PaymentModal({ isOpen, onClose, invoiceId, totalDebt, onSuccess 
   const { user } = useAuthStore();
   const isTenant = user?.role === "TENANT";
 
-  const [amount, setAmount] = useState(totalDebt.toString());
+  const [amount, setAmount] = useState(Math.round(totalDebt).toString());
   const [method, setMethod] = useState("CASH");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -30,7 +30,7 @@ export function PaymentModal({ isOpen, onClose, invoiceId, totalDebt, onSuccess 
     try {
       await paymentService.pay({
         invoiceId,
-        amount: isTenant ? totalDebt : parseFloat(amount),
+        amount: isTenant ? Math.round(totalDebt) : Math.round(parseFloat(amount)),
         paymentMethod: isTenant ? "BANK_TRANSFER" : method,
       });
       onSuccess();

@@ -89,10 +89,10 @@ public class SettlementService {
           .orElseThrow(() -> BaseException.notFound("Contract", command.contractId()));
 
       if (contract.getStatus() == Contract.ContractStatus.DRAFT) {
-          throw BaseException.badRequest("Cannot compute settlement for DRAFT contract");
+          throw BaseException.badRequest("Không thể tính tất toán cho hợp đồng nháp");
       }
       if (contract.getDepositStatus() == Contract.DepositStatus.UNPAID) {
-          throw BaseException.badRequest("Cannot compute settlement for UNPAID deposit contract");
+          throw BaseException.badRequest("Không thể tính tất toán khi chưa thu tiền cọc");
       }
 
       SettlementComputation comp = computeSettlement(contract, command.moveOutDate(), command.finalElectricReading(), command.finalWaterReading(), command.damages());
@@ -116,10 +116,51 @@ public class SettlementService {
           .orElseThrow(() -> BaseException.notFound("Contract", command.contractId()));
 
       if (contract.getStatus() == Contract.ContractStatus.DRAFT) {
-          throw BaseException.badRequest("Cannot confirm settlement for DRAFT contract");
+          throw BaseException.badRequest("Không thể xác nhận tất toán cho hợp đồng nháp");
       }
       if (contract.getDepositStatus() == Contract.DepositStatus.UNPAID) {
-          throw BaseException.badRequest("Cannot confirm settlement for UNPAID deposit contract");
+          throw BaseException.badRequest("Không thể xác nhận tất toán khi chưa thu tiền cọc");
+      }
+
+      // Idempotency guard: if a settlement invoice already exists, do not create a duplicate.
+      java.util.Optional<Invoice> existingSettlement = invoiceRepository.findSettlementByContractId(contract.getId());
+      if (existingSettlement.isPresent()
+              && (contract.getStatus() == Contract.ContractStatus.PENDING_LIQUIDATION
+                  || contract.getStatus() == Contract.ContractStatus.LIQUIDATED)) {
+          Invoice inv = existingSettlement.get();
+
+          if (contract.getStatus() == Contract.ContractStatus.PENDING_LIQUIDATION) {
+              if (inv.getStatus() != Invoice.InvoiceStatus.PAID) {
+                  throw BaseException.badRequest("Hóa đơn tất toán chưa được thanh toán đầy đủ");
+              }
+              contract.liquidate();
+              roomRepository.findById(contract.getRoomId()).ifPresent(room -> {
+                  room.setStatus(com.roomrental.modules.room.domain.model.RoomStatus.EMPTY);
+                  room.setCurrentResidentsCount(0);
+                  roomRepository.save(room);
+              });
+              eventPublisher.publishEvent(new SettlementCompletedEvent(
+                  tenantId, SecurityUtils.getCurrentUserId(), SecurityUtils.getCurrentRole(),
+                  contract.getId(), "CONFIRMED"));
+              contract.setUpdatedAt(java.time.LocalDateTime.now());
+              contractRepository.save(contract);
+          }
+
+          Room savedRoom = roomRepository.findById(contract.getRoomId()).orElse(null);
+          inv.setDetails(invoiceDetailRepository.findByInvoiceId(inv.getId()));
+          return new SettlementConfirmationResult(
+              contract.getId(),
+              contract.getStatus() != null ? contract.getStatus().name() : null,
+              contract.getRoomId(),
+              savedRoom != null && savedRoom.getStatus() != null ? savedRoom.getStatus().name() : null,
+              inv.getTotalAmount(),
+              BigDecimal.ZERO,
+              inv.getBalanceDeduction() != null ? inv.getBalanceDeduction() : BigDecimal.ZERO,
+              inv.getRemainingAmount(),
+              toInvoiceResult(inv),
+              toInvoiceDetailResults(invoiceDetailRepository.findByInvoiceId(inv.getId())),
+              null
+          );
       }
 
       SettlementComputation comp = computeSettlement(contract, command.moveOutDate(), command.finalElectricReading(), command.finalWaterReading(), command.damages());
@@ -259,7 +300,7 @@ public class SettlementService {
             .orElseThrow(() -> BaseException.notFound("Contract", command.contractId()));
 
         if (!contract.isActive()) {
-            throw BaseException.badRequest("Only active contracts can schedule move out");
+            throw BaseException.badRequest("Chỉ hợp đồng đang hiệu lực mới có thể lên lịch chuyển đi");
         }
 
         contract.setIntendedMoveOutDate(command.moveOutDate());
@@ -293,14 +334,14 @@ public class SettlementService {
             List<DamageItemInput> damages) {
         java.time.LocalDate moveOutDate = requestedMoveOutDate != null ? requestedMoveOutDate : contract.getIntendedMoveOutDate();
         if (moveOutDate == null) {
-            throw BaseException.badRequest("Move out date must be provided or scheduled");
+            throw BaseException.badRequest("Cần cung cấp hoặc lên lịch ngày chuyển đi");
         }
 
         long daysLived = moveOutDate.getDayOfMonth();
         int daysInMonth = YearMonth.from(moveOutDate).lengthOfMonth();
         BigDecimal proRatedRent = contract.getRentPrice()
             .multiply(BigDecimal.valueOf(daysLived))
-            .divide(BigDecimal.valueOf(daysInMonth), 2, java.math.RoundingMode.HALF_UP);
+            .divide(BigDecimal.valueOf(daysInMonth), 0, java.math.RoundingMode.HALF_UP);
 
         BigDecimal repairFees = BigDecimal.ZERO;
         List<InvoiceDetail> damageDetails = new ArrayList<>();
@@ -391,7 +432,7 @@ public class SettlementService {
                 List<InvoiceDetail> det = strategy.calculate(ctx);
                 
                 for (InvoiceDetail d : det) {
-                    BigDecimal proRated = d.getLineTotal().multiply(BigDecimal.valueOf(daysLived)).divide(BigDecimal.valueOf(daysInMonth), 2, java.math.RoundingMode.HALF_UP);
+                    BigDecimal proRated = d.getLineTotal().multiply(BigDecimal.valueOf(daysLived)).divide(BigDecimal.valueOf(daysInMonth), 0, java.math.RoundingMode.HALF_UP);
                     d.setLineTotal(proRated);
                     finalUtilities = finalUtilities.add(proRated);
                     utilityDetails.add(d);
