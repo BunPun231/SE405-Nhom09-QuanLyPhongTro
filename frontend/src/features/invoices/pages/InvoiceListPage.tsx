@@ -32,9 +32,12 @@ function GenerateInvoiceModal({
 }) {
   const [motels, setMotels] = useState<MotelResult[]>([]);
   const [motelId, setMotelId] = useState("");
-  const [billingMonth, setBillingMonth] = useState(
-    new Date().toISOString().slice(0, 7)
-  );
+  const [billingMonth, setBillingMonth] = useState(() => {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    return `${year}-${month}`;
+  });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<{ generatedCount: number } | null>(null);
@@ -62,7 +65,7 @@ function GenerateInvoiceModal({
       for (let i = 0; i < 15; i++) {
         await new Promise((resolve) => setTimeout(resolve, 500));
         try {
-          const listRes = await invoiceService.list(parseInt(motelId, 10), undefined, 0, 50);
+          const listRes = await invoiceService.list(parseInt(motelId, 10), undefined, undefined, 0, 50);
           if (listRes.content && listRes.content.length > 0) {
             const hasInv = listRes.content.some(
               (inv) => inv.billingMonth && inv.billingMonth.startsWith(billingMonth)
@@ -163,6 +166,12 @@ export function InvoiceListPage() {
   const [previewQrInvoice, setPreviewQrInvoice] = useState<InvoiceResult | null>(null);
   const [motels, setMotels] = useState<MotelResult[]>([]);
   const [selectedMotelId, setSelectedMotelId] = useState<number | null>(null);
+  const [selectedMonth, setSelectedMonth] = useState<string | undefined>(() => {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    return `${year}-${month}`;
+  });
 
 
   useEffect(() => {
@@ -193,9 +202,10 @@ export function InvoiceListPage() {
   const fetchInvoices = useCallback(async () => {
     setLoading(true);
     try {
+      const billingMonthParam = selectedMonth ? (selectedMonth.includes('-') && selectedMonth.length === 7 ? selectedMonth + '-01' : selectedMonth) : undefined;
       const result = isTenant
         ? await invoiceService.listMine(statusFilter || undefined, page, 20)
-        : await invoiceService.list(selectedMotelId || undefined, statusFilter || undefined, page, 20);
+        : await invoiceService.list(selectedMotelId || undefined, statusFilter || undefined, billingMonthParam, page, 20);
       setInvoices(result.content);
       setTotalPages(result.totalPages);
       setError(null);
@@ -204,7 +214,7 @@ export function InvoiceListPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, statusFilter, selectedMotelId, isTenant]);
+  }, [page, statusFilter, selectedMotelId, selectedMonth, isTenant]);
 
 
   useEffect(() => {
@@ -327,6 +337,13 @@ export function InvoiceListPage() {
               <option value="PAID">Đã thanh toán</option>
               <option value="VOID">Đã hủy</option>
             </select>
+            <input
+              id="invoice-month-filter"
+              type="month"
+              value={selectedMonth || ""}
+              onChange={(e) => { setSelectedMonth(e.target.value || undefined); setPage(0); }}
+              className="h-10 rounded-xl border border-slate-200 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-brand-deep/20 bg-white"
+            />
           </div>
 
         </div>
@@ -361,7 +378,14 @@ export function InvoiceListPage() {
               {filtered.map((invoice) => (
                 <TableRow key={invoice.id} className="hover:bg-slate-50/50 transition-colors">
                   <TableCell>
-                    <div className="font-mono text-xs text-slate-400">#{invoice.id}</div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono text-xs text-slate-400">#{invoice.id}</span>
+                      {invoice.invoiceType === "SETTLEMENT" ? (
+                        <Badge className="bg-purple-100 text-purple-700">Tất toán</Badge>
+                      ) : (
+                        <Badge variant="brand">Hàng tháng</Badge>
+                      )}
+                    </div>
                     <div className="font-medium text-brand-deep">
                       {invoice.roomNumber ? `P.${invoice.roomNumber}` : `Phòng ${invoice.roomId}`}
                     </div>
@@ -379,7 +403,9 @@ export function InvoiceListPage() {
                     )}
                   </TableCell>
                   <TableCell>
-                    <div className="font-bold text-brand-ink">{formatCurrency(invoice.totalAmount)}</div>
+                    <div className="font-bold text-brand-ink">
+                      {formatCurrency(invoice.remainingAmount ?? (invoice.totalAmount - (invoice.balanceDeduction || 0)))}
+                    </div>
                   </TableCell>
                   <TableCell>
                     <div className="text-sm text-emerald-700 font-medium">{formatCurrency(invoice.paidAmount)}</div>
@@ -442,13 +468,17 @@ export function InvoiceListPage() {
 
         {totalPages > 1 && (
           <div className="p-4 border-t border-slate-100 flex justify-center gap-2">
-            <Button variant="outline" size="sm" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
-              Trước
-            </Button>
+            {page > 0 && (
+              <Button variant="outline" size="sm" onClick={() => setPage((p) => p - 1)}>
+                Trước
+              </Button>
+            )}
             <span className="px-4 py-1.5 text-sm text-slate-600">{page + 1} / {totalPages}</span>
-            <Button variant="outline" size="sm" disabled={page >= totalPages - 1} onClick={() => setPage((p) => p + 1)}>
-              Sau
-            </Button>
+            {page + 1 < totalPages && (
+              <Button variant="outline" size="sm" onClick={() => setPage((p) => p + 1)}>
+                Sau
+              </Button>
+            )}
           </div>
         )}
       </div>
@@ -484,7 +514,12 @@ export function InvoiceListPage() {
           isOpen={!!paymentInvoice}
           onClose={() => setPaymentInvoice(null)}
           invoiceId={paymentInvoice.id}
-          totalDebt={paymentInvoice.totalAmount - (paymentInvoice.paidAmount || 0)}
+          totalAmount={paymentInvoice.totalAmount}
+          balanceDeduction={paymentInvoice.balanceDeduction}
+          totalDebt={Math.round(
+            paymentInvoice.remainingAmount ??
+            (paymentInvoice.totalAmount - (paymentInvoice.paidAmount || 0) - (paymentInvoice.balanceDeduction || 0))
+          )}
           onSuccess={() => { setPaymentInvoice(null); fetchInvoices(); }}
         />
       ) : null}

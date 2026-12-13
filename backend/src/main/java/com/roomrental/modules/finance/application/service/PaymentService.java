@@ -37,18 +37,21 @@ public class PaymentService {
     private final ContractRepository contractRepository;
     private final ResidentBalanceRepository residentBalanceRepository;
     private final ApplicationEventPublisher eventPublisher;
+    private final SettlementService settlementService;
 
     public PaymentService(
             TransactionRepository transactionRepository,
             InvoiceRepository invoiceRepository,
             ContractRepository contractRepository,
             ResidentBalanceRepository residentBalanceRepository,
-            ApplicationEventPublisher eventPublisher) {
+            ApplicationEventPublisher eventPublisher,
+            SettlementService settlementService) {
         this.transactionRepository = transactionRepository;
         this.invoiceRepository = invoiceRepository;
         this.contractRepository = contractRepository;
         this.residentBalanceRepository = residentBalanceRepository;
         this.eventPublisher = eventPublisher;
+        this.settlementService = settlementService;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -73,13 +76,13 @@ public class PaymentService {
 
         // Idempotency check
         if (transactionRepository.findByTransactionRef(command.transactionRef()).isPresent()) {
-            throw BaseException.conflict("Transaction already processed");
+            throw BaseException.conflict("Giao dịch đã được xử lý");
         }
 
         // Parse invoice ID from memo. e.g. "PT88" -> 88
         Long invoiceId = parseInvoiceIdFromMemo(command.memo());
         if (invoiceId == null) {
-            throw BaseException.badRequest("Cannot resolve invoice ID from memo: " + command.memo());
+            throw BaseException.badRequest("Không thể xác định mã hóa đơn từ nội dung chuyển khoản: " + command.memo());
         }
 
 
@@ -96,10 +99,10 @@ public class PaymentService {
                     .orElseThrow(() -> BaseException.notFound("Invoice", invoiceId));
 
             if (invoice.isDeleted() || invoice.getStatus() == Invoice.InvoiceStatus.VOID) {
-                throw BaseException.badRequest("Cannot pay a deleted or voided invoice");
+                throw BaseException.badRequest("Không thể thanh toán hóa đơn đã bị xóa hoặc hủy");
             }
             if (invoice.getStatus() == Invoice.InvoiceStatus.PAID) {
-                throw BaseException.badRequest("Invoice is already paid");
+                throw BaseException.badRequest("Hóa đơn đã được thanh toán");
             }
 
             Transaction tx = new Transaction();
@@ -144,10 +147,10 @@ public class PaymentService {
             .orElseThrow(() -> BaseException.notFound("Invoice", command.invoiceId()));
 
         if (invoice.isDeleted() || invoice.getStatus() == Invoice.InvoiceStatus.VOID) {
-            throw BaseException.badRequest("Cannot pay a deleted or voided invoice");
+            throw BaseException.badRequest("Không thể thanh toán hóa đơn đã bị xóa hoặc hủy");
         }
         if (invoice.getStatus() == Invoice.InvoiceStatus.PAID) {
-            throw BaseException.badRequest("Invoice is already paid");
+            throw BaseException.badRequest("Hóa đơn đã được thanh toán");
         }
 
         Transaction tx = new Transaction();
@@ -187,17 +190,17 @@ public class PaymentService {
             .orElseThrow(() -> BaseException.notFound("Transaction", command.transactionId()));
 
         if (tx.getStatus() != TransactionStatus.PENDING_RECONCILE) {
-            throw BaseException.badRequest("Transaction is not pending reconciliation");
+            throw BaseException.badRequest("Giao dịch không ở trạng thái chờ đối soát");
         }
 
         Invoice invoice = invoiceRepository.findByIdAndTenantId(command.invoiceId(), tenantId)
             .orElseThrow(() -> BaseException.notFound("Invoice", command.invoiceId()));
 
         if (invoice.isDeleted() || invoice.getStatus() == Invoice.InvoiceStatus.VOID) {
-            throw BaseException.badRequest("Cannot pay a deleted or voided invoice");
+            throw BaseException.badRequest("Không thể thanh toán hóa đơn đã bị xóa hoặc hủy");
         }
         if (invoice.getStatus() == Invoice.InvoiceStatus.PAID) {
-            throw BaseException.badRequest("Invoice is already paid");
+            throw BaseException.badRequest("Hóa đơn đã được thanh toán");
         }
 
         tx.setTenantId(tenantId);
@@ -261,7 +264,13 @@ public class PaymentService {
     private BigDecimal handleInvoicePayment(Invoice invoice, BigDecimal amount) {
         BigDecimal overpaid = invoice.applyPayment(amount);
         invoiceRepository.save(invoice);
-        
+
+        // Auto-finalize contract when a SETTLEMENT invoice becomes fully paid
+        if (invoice.getInvoiceType() == Invoice.InvoiceType.SETTLEMENT
+                && invoice.getStatus() == Invoice.InvoiceStatus.PAID) {
+            settlementService.autoFinalizeSettlementPayment(invoice.getContractId(), invoice.getId());
+        }
+
         if (overpaid.compareTo(BigDecimal.ZERO) > 0) {
             contractRepository.findByIdAndTenantId(invoice.getContractId(), invoice.getTenantId())
                 .ifPresent(contract -> {
@@ -279,4 +288,3 @@ public class PaymentService {
         return overpaid;
     }
 }
-

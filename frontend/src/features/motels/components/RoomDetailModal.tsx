@@ -3,6 +3,8 @@ import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { RoomResult, roomService } from "@/services/motelService";
+import { contractService, type ContractResult } from "@/services/contractService";
+import { ContractDetailModal } from "@/features/contracts/pages/ContractListPage";
 import { formatCurrency, formatVnStyle, stripVnStyle } from "@/lib/utils";
 import { extractError } from "@/lib/api";
 import { useToast } from "@/components/ui/Toast";
@@ -20,6 +22,11 @@ export function RoomDetailModal({ isOpen, onClose, room, onSuccess }: RoomDetail
   const confirm = useConfirm();
   const [isEditing, setIsEditing] = useState(false);
   const [status, setStatus] = useState(room.status);
+
+  // contract detail modal
+  const [showContract, setShowContract] = useState(false);
+  const [contract, setContract] = useState<ContractResult | null>(null);
+  const [contractLoading, setContractLoading] = useState(false);
   
   // form state
   const [roomNumber, setRoomNumber] = useState(room.roomNumber);
@@ -73,10 +80,29 @@ export function RoomDetailModal({ isOpen, onClose, room, onSuccess }: RoomDetail
     if (!ok) return;
     try {
       await roomService.delete(room.motelId, room.hashid);
+      toast.success("Đã xóa phòng thành công");
       onClose();
       onSuccess?.();
     } catch (err) {
       toast.error(extractError(err));
+    }
+  };
+
+  const handleViewContract = async () => {
+    setShowContract(true);
+    if (contract) return;
+    setContractLoading(true);
+    try {
+      const active = await contractService.listActive();
+      const found = active.find((c) => c.roomId === room.id) ?? null;
+      setContract(found);
+      if (!found) {
+        toast.warning("Không tìm thấy hợp đồng đang hiệu lực cho phòng này");
+      }
+    } catch (err) {
+      toast.error(extractError(err));
+    } finally {
+      setContractLoading(false);
     }
   };
 
@@ -166,8 +192,8 @@ export function RoomDetailModal({ isOpen, onClose, room, onSuccess }: RoomDetail
                 <p className="font-medium text-brand-ink">Có khách đang ở</p>
                 <p className="text-sm text-slate-500">({room.currentResidentsCount} người)</p>
               </div>
-              {/* Navigate to residents page or contract page */}
-              <Button variant="outline" size="sm">Xem hợp đồng</Button>
+              {/* Open active contract of this room in a modal */}
+              <Button variant="outline" size="sm" onClick={handleViewContract}>Xem hợp đồng</Button>
             </div>
           ) : (
             <p className="text-sm text-slate-500 italic">Phòng đang trống</p>
@@ -179,6 +205,33 @@ export function RoomDetailModal({ isOpen, onClose, room, onSuccess }: RoomDetail
           <Button variant="outline" onClick={onClose}>Đóng</Button>
         </div>
       </div>
+
+      {showContract && contractLoading && (
+        <Modal isOpen onClose={() => setShowContract(false)} title="Đang tải hợp đồng..." size="sm">
+          <div className="py-8 flex justify-center">
+            <div className="animate-spin rounded-full h-8 w-8 border-2 border-brand-deep border-t-transparent" />
+          </div>
+        </Modal>
+      )}
+      {showContract && contract && (
+        <ContractDetailModal
+          contract={contract}
+          onClose={() => setShowContract(false)}
+          onRefresh={() => {}}
+          residents={[]}
+          rooms={[room]}
+        />
+      )}
+      {showContract && !contract && !contractLoading && (
+        <Modal isOpen onClose={() => setShowContract(false)} title={`Hợp đồng - ${room.roomNumber}`} size="sm">
+          <div className="py-6 text-center text-sm text-slate-500">
+            Phòng này hiện không có hợp đồng đang hiệu lực.
+          </div>
+          <div className="pt-2 flex justify-end">
+            <Button variant="outline" onClick={() => setShowContract(false)}>Đóng</Button>
+          </div>
+        </Modal>
+      )}
     </Modal>
   );
 }

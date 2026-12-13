@@ -282,8 +282,18 @@ public class InvoiceService {
     }
 
     @Transactional(readOnly = true)
-    public Page<InvoiceResult> list(Long motelId, String status, Pageable pageable) {
+    public Page<InvoiceResult> list(Long motelId, String status, LocalDate billingMonth, Pageable pageable) {
         UUID tenantId = SecurityUtils.requireTenantId();
+        LocalDate monthStart = null;
+        LocalDate monthEnd = null;
+        OffsetDateTime monthStartDateTime = null;
+        OffsetDateTime monthEndDateTime = null;
+        if (billingMonth != null) {
+            monthStart = billingMonth.withDayOfMonth(1);
+            monthEnd = monthStart.plusMonths(1);
+            monthStartDateTime = monthStart.atStartOfDay(java.time.ZoneId.systemDefault()).toOffsetDateTime();
+            monthEndDateTime = monthEnd.atStartOfDay(java.time.ZoneId.systemDefault()).toOffsetDateTime();
+        }
         if (motelId != null) {
             Page<Contract> contractsPage = contractRepository.findByTenantIdAndMotelId(tenantId, motelId, Pageable.unpaged());
             List<Long> contractIds = contractsPage.getContent().stream()
@@ -292,16 +302,10 @@ public class InvoiceService {
             if (contractIds.isEmpty()) {
                 return Page.empty(pageable);
             }
-            if (status != null && !status.isEmpty()) {
-                return invoiceRepository.findByTenantIdAndContractIdInAndStatus(tenantId, contractIds, status, pageable).map(this::toResult);
-            }
-            return invoiceRepository.findByTenantIdAndContractIdIn(tenantId, contractIds, pageable).map(this::toResult);
+            return invoiceRepository.findByContractIdsAndFilters(tenantId, contractIds, status, monthStart, monthEnd, monthStartDateTime, monthEndDateTime, pageable).map(this::toResult);
         }
 
-        if (status != null && !status.isEmpty()) {
-            return invoiceRepository.findByTenantIdAndStatus(tenantId, status, pageable).map(this::toResult);
-        }
-        return invoiceRepository.findByTenantId(tenantId, pageable).map(this::toResult);
+        return invoiceRepository.findByFilters(tenantId, status, monthStart, monthEnd, monthStartDateTime, monthEndDateTime, pageable).map(this::toResult);
     }
 
 
@@ -319,10 +323,7 @@ public class InvoiceService {
             return Page.empty(pageable);
         }
         
-        if (status != null && !status.isEmpty()) {
-            return invoiceRepository.findByTenantIdAndContractIdInAndStatus(tenantId, contractIds, status, pageable).map(this::toResult);
-        }
-        return invoiceRepository.findByTenantIdAndContractIdIn(tenantId, contractIds, pageable).map(this::toResult);
+        return invoiceRepository.findByContractIdsAndFilters(tenantId, contractIds, status, null, null, null, null, pageable).map(this::toResult);
     }
 
     @Transactional(readOnly = true)
@@ -372,7 +373,7 @@ public class InvoiceService {
             .orElseThrow(() -> BaseException.notFound("Invoice", command.invoiceId()));
 
         if (!invoice.canBeVoided()) {
-            throw BaseException.badRequest("Only PENDING invoice can be adjusted");
+            throw BaseException.badRequest("Chỉ có thể điều chỉnh hóa đơn ở trạng thái Chưa thanh toán");
         }
 
         invoice.setStatus(InvoiceStatus.VOID);
@@ -396,7 +397,7 @@ public class InvoiceService {
             .orElseThrow(() -> BaseException.notFound("Invoice", id));
 
         if (!invoice.canBeDeleted()) {
-            throw BaseException.badRequest("Cannot delete invoice with transactions");
+            throw BaseException.badRequest("Không thể xóa hóa đơn đã có giao dịch");
         }
 
         invoiceRepository.softDelete(id);

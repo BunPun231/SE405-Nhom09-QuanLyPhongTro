@@ -16,6 +16,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+import java.time.LocalDate;
 import java.util.UUID;
 
 
@@ -62,8 +63,9 @@ public class InvoiceController {
     public ResponseEntity<Page<InvoiceResult>> list(
             @RequestParam(required = false) Long motelId,
             @RequestParam(required = false) String status,
+            @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) LocalDate billingMonth,
             Pageable pageable) {
-        return ResponseEntity.ok(service.list(motelId, status, pageable));
+        return ResponseEntity.ok(service.list(motelId, status, billingMonth, pageable));
     }
 
 

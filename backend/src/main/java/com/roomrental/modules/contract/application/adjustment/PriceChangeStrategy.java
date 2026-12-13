@@ -46,15 +46,15 @@ public class PriceChangeStrategy implements ContractAdjustmentStrategy {
     public Long process(Contract contract, ContractAdjustmentRequest request) {
         LocalDate effectiveDate = request.effectiveDate();
         if (effectiveDate == null) {
-            throw BaseException.badRequest("effectiveDate: required");
+            throw BaseException.badRequest("Ngày hiệu lực là bắt buộc");
         }
         BigDecimal newRentPrice = request.newRentPrice();
         if (newRentPrice == null || newRentPrice.compareTo(BigDecimal.ZERO) <= 0) {
-            throw BaseException.badRequest("newRentPrice: must be positive");
+            throw BaseException.badRequest("Giá thuê mới phải lớn hơn 0");
         }
 
         if (invoiceReadRepository.existsPaidInvoiceCovering(contract.getId(), effectiveDate)) {
-            throw BaseException.badRequest("effectiveDate: overlaps a paid invoice period");
+            throw BaseException.badRequest("Ngày hiệu lực trùng với kỳ hóa đơn đã thanh toán");
         }
 
         UUID actorId = SecurityUtils.getCurrentUserId();
@@ -86,7 +86,7 @@ public class PriceChangeStrategy implements ContractAdjustmentStrategy {
                     continue;
                 }
                 if (invoiceReadRepository.existsPaidInvoiceCovering(active.getId(), effectiveDate)) {
-                    throw BaseException.badRequest("effectiveDate: overlaps a paid invoice period for contract " + active.getId());
+                    throw BaseException.badRequest("Ngày hiệu lực trùng với kỳ hóa đơn đã thanh toán của hợp đồng " + active.getId());
                 }
 
                 ContractAppendix bulkAppendix = new ContractAppendix();

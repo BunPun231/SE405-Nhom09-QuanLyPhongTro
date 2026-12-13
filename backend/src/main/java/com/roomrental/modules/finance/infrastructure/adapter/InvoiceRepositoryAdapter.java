@@ -10,6 +10,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -29,6 +30,10 @@ public class InvoiceRepositoryAdapter implements InvoiceRepository {
     @Override
     public Invoice save(Invoice invoice) {
         InvoiceEntity entity = mapper.toEntity(invoice);
+        // Defensive: never let critical financial fields fall through as null/0
+        entity.setTotalAmount(invoice.getTotalAmount() != null ? invoice.getTotalAmount() : java.math.BigDecimal.ZERO);
+        entity.setPaidAmount(invoice.getPaidAmount() != null ? invoice.getPaidAmount() : java.math.BigDecimal.ZERO);
+        entity.setBalanceDeduction(invoice.getBalanceDeduction() != null ? invoice.getBalanceDeduction() : java.math.BigDecimal.ZERO);
         return mapper.toDomain(jpaRepository.save(entity));
     }
 
@@ -43,28 +48,15 @@ public class InvoiceRepositoryAdapter implements InvoiceRepository {
     }
 
     @Override
-    public Page<Invoice> findByTenantId(UUID tenantId, Pageable pageable) {
-        return jpaRepository.findByTenantIdAndIsDeletedFalse(tenantId, pageable).map(mapper::toDomain);
+    public Page<Invoice> findByFilters(UUID tenantId, String status, LocalDate monthStart, LocalDate monthEnd, OffsetDateTime monthStartDateTime, OffsetDateTime monthEndDateTime, Pageable pageable) {
+        Invoice.InvoiceStatus statusEnum = status != null && !status.isEmpty() ? Invoice.InvoiceStatus.valueOf(status) : null;
+        return jpaRepository.findByFilters(tenantId, statusEnum, monthStart, monthEnd, monthStartDateTime, monthEndDateTime, pageable).map(mapper::toDomain);
     }
 
     @Override
-    public Page<Invoice> findByTenantIdAndStatus(UUID tenantId, String status, Pageable pageable) {
-        return jpaRepository.findByTenantIdAndStatusAndIsDeletedFalse(tenantId, Invoice.InvoiceStatus.valueOf(status), pageable).map(mapper::toDomain);
-    }
-
-    @Override
-    public Page<Invoice> findByContractId(Long contractId, Pageable pageable) {
-        return jpaRepository.findByContractIdAndIsDeletedFalse(contractId, pageable).map(mapper::toDomain);
-    }
-
-    @Override
-    public Page<Invoice> findByTenantIdAndContractIdIn(UUID tenantId, List<Long> contractIds, Pageable pageable) {
-        return jpaRepository.findByTenantIdAndContractIdInAndIsDeletedFalse(tenantId, contractIds, pageable).map(mapper::toDomain);
-    }
-
-    @Override
-    public Page<Invoice> findByTenantIdAndContractIdInAndStatus(UUID tenantId, List<Long> contractIds, String status, Pageable pageable) {
-        return jpaRepository.findByTenantIdAndContractIdInAndStatusAndIsDeletedFalse(tenantId, contractIds, Invoice.InvoiceStatus.valueOf(status), pageable).map(mapper::toDomain);
+    public Page<Invoice> findByContractIdsAndFilters(UUID tenantId, List<Long> contractIds, String status, LocalDate monthStart, LocalDate monthEnd, OffsetDateTime monthStartDateTime, OffsetDateTime monthEndDateTime, Pageable pageable) {
+        Invoice.InvoiceStatus statusEnum = status != null && !status.isEmpty() ? Invoice.InvoiceStatus.valueOf(status) : null;
+        return jpaRepository.findByContractIdsAndFilters(tenantId, contractIds, statusEnum, monthStart, monthEnd, monthStartDateTime, monthEndDateTime, pageable).map(mapper::toDomain);
     }
 
     @Override
@@ -76,6 +68,12 @@ public class InvoiceRepositoryAdapter implements InvoiceRepository {
     public List<Invoice> findUnpaidByContractId(Long contractId) {
         return jpaRepository.findUnpaidByContractId(contractId).stream()
                 .map(mapper::toDomain).collect(Collectors.toList());
+    }
+
+    @Override
+    public Optional<Invoice> findSettlementByContractId(Long contractId) {
+        return jpaRepository.findSettlementByContractId(contractId).stream()
+                .findFirst().map(mapper::toDomain);
     }
 
     @Override

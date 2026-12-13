@@ -20,6 +20,8 @@ public interface RoomJpaRepository extends JpaRepository<RoomEntity, Long> {
 
     boolean existsByMotelIdAndRoomNumber(Long motelId, String roomNumber);
 
+    boolean existsByMotelIdAndRoomNumberAndDeletedFalse(Long motelId, String roomNumber);
+
     @Query("SELECT COUNT(r) FROM RoomEntity r WHERE r.motelId IN (SELECT m.id FROM MotelEntity m WHERE m.tenantId = :tenantId AND m.deleted = false)")
     long countByTenantId(@Param("tenantId") java.util.UUID tenantId);
 }

@@ -29,7 +29,11 @@ public class SecurityAuditLogListener {
             "RESET_PASSWORD",
             "LOCK_TECHNICIAN",
             "DEACTIVATE_RESIDENT",
-            "RESET_TECHNICIAN_PASSWORD"
+            "RESET_TECHNICIAN_PASSWORD",
+            "MANUAL_MARK_AS_PAID",
+            "CANCEL_INVOICE",
+            "UPDATE_VIETQR_CONFIG",
+            "CHANGE_USER_ROLE"
     );
 
     private final AuditLogService auditLogService;

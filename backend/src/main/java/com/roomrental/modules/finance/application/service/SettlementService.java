@@ -36,11 +36,14 @@ import java.time.OffsetDateTime;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.Comparator;
 
 @Service
 public class SettlementService {
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(SettlementService.class);
 
     private final ContractRepository contractRepository;
     private final InvoiceRepository invoiceRepository;
@@ -82,6 +85,65 @@ public class SettlementService {
         this.eventPublisher = eventPublisher;
     }
 
+    @Transactional(readOnly = true)
+    public SettlementResult getSettlement(Long contractId) {
+        UUID tenantId = SecurityUtils.requireTenantId();
+        Contract contract = contractRepository.findByIdAndTenantId(contractId, tenantId)
+            .orElseThrow(() -> BaseException.notFound("Contract", contractId));
+
+        Optional<Invoice> settlementInv = invoiceRepository.findSettlementByContractId(contractId);
+        if (settlementInv.isPresent()) {
+            Invoice inv = settlementInv.get();
+            List<InvoiceDetail> details = invoiceDetailRepository.findByInvoiceId(inv.getId());
+            BigDecimal deposit = contract.getDepositAmount() != null ? contract.getDepositAmount() : BigDecimal.ZERO;
+
+            BigDecimal finalUtilities = details.stream()
+                .filter(d -> d.getServiceId() != null)
+                .map(InvoiceDetail::getLineTotal)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+            BigDecimal proRatedRent = details.stream()
+                .filter(d -> d.getServiceId() == null && d.getDescription() != null && d.getDescription().toLowerCase().contains("phòng"))
+                .map(InvoiceDetail::getLineTotal)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+            BigDecimal repairFees = details.stream()
+                .filter(d -> d.getServiceId() == null && (d.getDescription() == null || !d.getDescription().toLowerCase().contains("phòng")))
+                .map(InvoiceDetail::getLineTotal)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+            BigDecimal currentDebt = invoiceRepository.findUnpaidByContractId(contractId).stream()
+                .filter(i -> !i.getId().equals(inv.getId()))
+                .map(Invoice::getRemainingAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+            BigDecimal totalAmount = inv.getTotalAmount() != null ? inv.getTotalAmount() : BigDecimal.ZERO;
+            BigDecimal balanceDeduction = inv.getBalanceDeduction() != null ? inv.getBalanceDeduction() : BigDecimal.ZERO;
+            BigDecimal remainingAmount = inv.getRemainingAmount();
+            BigDecimal netAmount = deposit.subtract(currentDebt).subtract(totalAmount);
+
+            List<InvoiceDetailResult> detailResults = details.stream()
+                .map(d -> new InvoiceDetailResult(d.getId(), d.getDescription(), d.getQuantity(), d.getUnitPrice(), d.getLineTotal(), d.getServiceId()))
+                .toList();
+
+            return new SettlementResult(
+                contractId,
+                deposit,
+                currentDebt,
+                proRatedRent,
+                finalUtilities,
+                repairFees,
+                netAmount,
+                inv.getId(),
+                totalAmount,
+                balanceDeduction,
+                remainingAmount,
+                detailResults
+            );
+        }
+        return null;
+    }
+
     @Transactional
     public SettlementResult calculate(SettlementCommand command) {
       UUID tenantId = SecurityUtils.requireTenantId();
@@ -89,10 +151,10 @@ public class SettlementService {
           .orElseThrow(() -> BaseException.notFound("Contract", command.contractId()));
 
       if (contract.getStatus() == Contract.ContractStatus.DRAFT) {
-          throw BaseException.badRequest("Cannot compute settlement for DRAFT contract");
+          throw BaseException.badRequest("Không thể tính tất toán cho hợp đồng nháp");
       }
       if (contract.getDepositStatus() == Contract.DepositStatus.UNPAID) {
-          throw BaseException.badRequest("Cannot compute settlement for UNPAID deposit contract");
+          throw BaseException.badRequest("Không thể tính tất toán khi chưa thu tiền cọc");
       }
 
       SettlementComputation comp = computeSettlement(contract, command.moveOutDate(), command.finalElectricReading(), command.finalWaterReading(), command.damages());
@@ -116,15 +178,87 @@ public class SettlementService {
           .orElseThrow(() -> BaseException.notFound("Contract", command.contractId()));
 
       if (contract.getStatus() == Contract.ContractStatus.DRAFT) {
-          throw BaseException.badRequest("Cannot confirm settlement for DRAFT contract");
+          throw BaseException.badRequest("Không thể xác nhận tất toán cho hợp đồng nháp");
       }
       if (contract.getDepositStatus() == Contract.DepositStatus.UNPAID) {
-          throw BaseException.badRequest("Cannot confirm settlement for UNPAID deposit contract");
+          throw BaseException.badRequest("Không thể xác nhận tất toán khi chưa thu tiền cọc");
+      }
+
+      // Idempotency guard: if a settlement invoice already exists, do not create a duplicate.
+      java.util.Optional<Invoice> existingSettlement = invoiceRepository.findSettlementByContractId(contract.getId());
+      if (existingSettlement.isPresent()
+              && (contract.getStatus() == Contract.ContractStatus.PENDING_LIQUIDATION
+                  || contract.getStatus() == Contract.ContractStatus.LIQUIDATED)) {
+          Invoice inv = existingSettlement.get();
+
+          if (contract.getStatus() == Contract.ContractStatus.PENDING_LIQUIDATION) {
+              if (inv.getStatus() != Invoice.InvoiceStatus.PAID) {
+                  throw BaseException.badRequest("Hóa đơn tất toán chưa được thanh toán đầy đủ");
+              }
+              contract.liquidate();
+              // Deposit fully consumed to cover the settlement (contract was pending because it owed money)
+              contract.setDepositStatus(Contract.DepositStatus.DEDUCTED);
+              roomRepository.findById(contract.getRoomId()).ifPresent(room -> {
+                  room.setStatus(com.roomrental.modules.room.domain.model.RoomStatus.EMPTY);
+                  room.setCurrentResidentsCount(0);
+                  roomRepository.save(room);
+              });
+              eventPublisher.publishEvent(new SettlementCompletedEvent(
+                  tenantId, SecurityUtils.getCurrentUserId(), SecurityUtils.getCurrentRole(),
+                  contract.getId(), "CONFIRMED"));
+              contract.setUpdatedAt(java.time.LocalDateTime.now());
+              contractRepository.save(contract);
+          }
+
+          Room savedRoom = roomRepository.findById(contract.getRoomId()).orElse(null);
+          inv.setDetails(invoiceDetailRepository.findByInvoiceId(inv.getId()));
+          return new SettlementConfirmationResult(
+              contract.getId(),
+              contract.getStatus() != null ? contract.getStatus().name() : null,
+              contract.getRoomId(),
+              savedRoom != null && savedRoom.getStatus() != null ? savedRoom.getStatus().name() : null,
+              inv.getTotalAmount(),
+              BigDecimal.ZERO,
+              inv.getBalanceDeduction() != null ? inv.getBalanceDeduction() : BigDecimal.ZERO,
+              inv.getRemainingAmount(),
+              toInvoiceResult(inv),
+              toInvoiceDetailResults(invoiceDetailRepository.findByInvoiceId(inv.getId())),
+              null
+          );
       }
 
       SettlementComputation comp = computeSettlement(contract, command.moveOutDate(), command.finalElectricReading(), command.finalWaterReading(), command.damages());
 
         BigDecimal remainingDeposit = comp.deposit();
+        log.info("Settlement deposit allocation start: contractId={}, totalDeposit={}", contract.getId(), remainingDeposit);
+
+        // 1. Create SETTLEMENT invoice and deduct deposit into it FIRST
+        Invoice invoice = new Invoice();
+        invoice.setTenantId(tenantId);
+        invoice.setContractId(contract.getId());
+        invoice.setRoomId(contract.getRoomId());
+        invoice.setBillingMonth(comp.moveOutDate().withDayOfMonth(1));
+        invoice.setInvoiceType(Invoice.InvoiceType.SETTLEMENT);
+        invoice.setTotalAmount(comp.settlementTotal());
+        invoice.setDueDate(java.time.LocalDate.now());
+        invoice.setCreatedAt(OffsetDateTime.now());
+        invoice.setUpdatedAt(OffsetDateTime.now());
+
+        BigDecimal settlementDeduct = comp.settlementTotal().min(remainingDeposit);
+        invoice.setBalanceDeduction(settlementDeduct);
+        invoice.setPaidAmount(BigDecimal.ZERO);
+        remainingDeposit = remainingDeposit.subtract(settlementDeduct);
+
+        BigDecimal settlementRemaining = invoice.getTotalAmount().subtract(invoice.getBalanceDeduction());
+        invoice.setStatus(settlementRemaining.compareTo(BigDecimal.ZERO) <= 0
+            ? Invoice.InvoiceStatus.PAID
+            : Invoice.InvoiceStatus.PENDING);
+
+        Invoice savedInvoice = invoiceRepository.save(invoice);
+        log.info("Settlement invoice created: id={}, totalAmount={}, balanceDeduction={}, remainingDepositAfterSettlement={}",
+            savedInvoice.getId(), savedInvoice.getTotalAmount(), savedInvoice.getBalanceDeduction(), remainingDeposit);
+
+        // 2. Deduct any leftover deposit into old unpaid invoices
         BigDecimal oldDebtDeducted = BigDecimal.ZERO;
 
         for (Invoice pending : comp.unpaidInvoices()) {
@@ -145,32 +279,8 @@ public class SettlementService {
                 pending.setStatus(Invoice.InvoiceStatus.PAID);
             }
             invoiceRepository.save(pending);
+            log.info("Deducted leftover deposit into old invoice: id={}, deducted={}, remainingDeposit={}", pending.getId(), toDeduct, remainingDeposit);
         }
-
-        Invoice invoice = new Invoice();
-        invoice.setTenantId(tenantId);
-        invoice.setContractId(contract.getId());
-        invoice.setRoomId(contract.getRoomId());
-        invoice.setBillingMonth(comp.moveOutDate().withDayOfMonth(1));
-        invoice.setInvoiceType(Invoice.InvoiceType.SETTLEMENT);
-        invoice.setTotalAmount(comp.settlementTotal());
-        invoice.setDueDate(java.time.LocalDate.now());
-        invoice.setCreatedAt(OffsetDateTime.now());
-        invoice.setUpdatedAt(OffsetDateTime.now());
-
-        BigDecimal settlementDeduct = comp.settlementTotal().min(remainingDeposit);
-        invoice.setBalanceDeduction(settlementDeduct);
-        invoice.setPaidAmount(BigDecimal.ZERO);
-        remainingDeposit = remainingDeposit.subtract(settlementDeduct);
-
-        BigDecimal settlementRemaining = invoice.getTotalAmount().subtract(invoice.getBalanceDeduction());
-        if (settlementRemaining.compareTo(BigDecimal.ZERO) <= 0) {
-            invoice.setStatus(Invoice.InvoiceStatus.PAID);
-        } else {
-            invoice.setStatus(Invoice.InvoiceStatus.PENDING);
-        }
-        
-        Invoice savedInvoice = invoiceRepository.save(invoice);
 
         List<InvoiceDetail> allDetails = new ArrayList<>();
         allDetails.addAll(comp.damageDetails());
@@ -219,6 +329,10 @@ public class SettlementService {
 
         if (savedInvoice.getStatus() == Invoice.InvoiceStatus.PAID) {
             contract.liquidate();
+            // If deposit left over after all deductions it was refunded; otherwise fully consumed
+            contract.setDepositStatus(refundAmount.compareTo(BigDecimal.ZERO) > 0
+                ? Contract.DepositStatus.REFUNDED
+                : Contract.DepositStatus.DEDUCTED);
             roomRepository.findById(contract.getRoomId()).ifPresent(room -> {
                 room.setStatus(com.roomrental.modules.room.domain.model.RoomStatus.EMPTY);
                 room.setCurrentResidentsCount(0);
@@ -259,7 +373,7 @@ public class SettlementService {
             .orElseThrow(() -> BaseException.notFound("Contract", command.contractId()));
 
         if (!contract.isActive()) {
-            throw BaseException.badRequest("Only active contracts can schedule move out");
+            throw BaseException.badRequest("Chỉ hợp đồng đang hiệu lực mới có thể lên lịch chuyển đi");
         }
 
         contract.setIntendedMoveOutDate(command.moveOutDate());
@@ -268,6 +382,39 @@ public class SettlementService {
         contract.setUpdatedAt(java.time.LocalDateTime.now());
         
         contractRepository.save(contract);
+    }
+
+    /**
+     * Auto-finalize a settlement when its SETTLEMENT invoice becomes fully PAID.
+     * Called by PaymentService after a payment completes. Idempotent, safe no-op when not applicable.
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void autoFinalizeSettlementPayment(Long contractId, Long settlementInvoiceId) {
+        Contract contract = contractRepository.findById(contractId).orElse(null);
+        if (contract == null || contract.getStatus() != Contract.ContractStatus.PENDING_LIQUIDATION) {
+            return;
+        }
+        Invoice inv = invoiceRepository.findById(settlementInvoiceId).orElse(null);
+        if (inv == null
+                || inv.getInvoiceType() != Invoice.InvoiceType.SETTLEMENT
+                || inv.getStatus() != Invoice.InvoiceStatus.PAID) {
+            return;
+        }
+
+        contract.liquidate();
+        // Pending liquidation implies the deposit was fully consumed to cover the settlement debt
+        contract.setDepositStatus(Contract.DepositStatus.DEDUCTED);
+        roomRepository.findById(contract.getRoomId()).ifPresent(room -> {
+            room.setStatus(com.roomrental.modules.room.domain.model.RoomStatus.EMPTY);
+            room.setCurrentResidentsCount(0);
+            roomRepository.save(room);
+        });
+        contract.setUpdatedAt(java.time.LocalDateTime.now());
+        contractRepository.save(contract);
+
+        eventPublisher.publishEvent(new SettlementCompletedEvent(
+            contract.getTenantId(), null, "SYSTEM", contract.getId(), "AUTO_CONFIRMED_ON_PAYMENT"
+        ));
     }
 
     private record SettlementComputation(
@@ -293,14 +440,14 @@ public class SettlementService {
             List<DamageItemInput> damages) {
         java.time.LocalDate moveOutDate = requestedMoveOutDate != null ? requestedMoveOutDate : contract.getIntendedMoveOutDate();
         if (moveOutDate == null) {
-            throw BaseException.badRequest("Move out date must be provided or scheduled");
+            throw BaseException.badRequest("Cần cung cấp hoặc lên lịch ngày chuyển đi");
         }
 
         long daysLived = moveOutDate.getDayOfMonth();
         int daysInMonth = YearMonth.from(moveOutDate).lengthOfMonth();
         BigDecimal proRatedRent = contract.getRentPrice()
             .multiply(BigDecimal.valueOf(daysLived))
-            .divide(BigDecimal.valueOf(daysInMonth), 2, java.math.RoundingMode.HALF_UP);
+            .divide(BigDecimal.valueOf(daysInMonth), 0, java.math.RoundingMode.HALF_UP);
 
         BigDecimal repairFees = BigDecimal.ZERO;
         List<InvoiceDetail> damageDetails = new ArrayList<>();
@@ -391,7 +538,7 @@ public class SettlementService {
                 List<InvoiceDetail> det = strategy.calculate(ctx);
                 
                 for (InvoiceDetail d : det) {
-                    BigDecimal proRated = d.getLineTotal().multiply(BigDecimal.valueOf(daysLived)).divide(BigDecimal.valueOf(daysInMonth), 2, java.math.RoundingMode.HALF_UP);
+                    BigDecimal proRated = d.getLineTotal().multiply(BigDecimal.valueOf(daysLived)).divide(BigDecimal.valueOf(daysInMonth), 0, java.math.RoundingMode.HALF_UP);
                     d.setLineTotal(proRated);
                     finalUtilities = finalUtilities.add(proRated);
                     utilityDetails.add(d);

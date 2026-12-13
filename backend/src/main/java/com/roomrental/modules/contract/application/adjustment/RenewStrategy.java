@@ -29,10 +29,10 @@ public class RenewStrategy implements ContractAdjustmentStrategy {
     public Long process(Contract contract, ContractAdjustmentRequest request) {
         LocalDate newEndDate = request.newEndDate();
         if (newEndDate == null) {
-            throw BaseException.badRequest("newEndDate: required");
+            throw BaseException.badRequest("Ngày kết thúc mới là bắt buộc");
         }
         if (!newEndDate.isAfter(contract.getEndDate())) {
-            throw BaseException.badRequest("newEndDate: must be after current endDate");
+            throw BaseException.badRequest("Ngày kết thúc mới phải sau ngày kết thúc hiện tại");
         }
 
         LocalDate effectiveDate = request.effectiveDate() != null ? request.effectiveDate() : contract.getEndDate();

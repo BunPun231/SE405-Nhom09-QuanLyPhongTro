@@ -23,6 +23,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.roomrental.common.util.HashidsCodec;
 
+import com.roomrental.modules.service.domain.model.RentalService;
+import com.roomrental.modules.service.domain.repository.RentalServiceRepository;
+import com.roomrental.modules.finance.domain.model.ServiceUsage;
+import com.roomrental.modules.finance.domain.repository.ServiceUsageRepository;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -35,12 +40,19 @@ public class RoomService {
 
     private final RoomRepository roomRepository;
     private final MotelRepository motelRepository;
+    private final RentalServiceRepository rentalServiceRepository;
+    private final ServiceUsageRepository serviceUsageRepository;
     private final ApplicationEventPublisher eventPublisher;
     private final HashidsCodec hashidsCodec;
 
-    public RoomService(RoomRepository roomRepository, MotelRepository motelRepository, ApplicationEventPublisher eventPublisher, HashidsCodec hashidsCodec) {
+    public RoomService(RoomRepository roomRepository, MotelRepository motelRepository,
+                       RentalServiceRepository rentalServiceRepository,
+                       ServiceUsageRepository serviceUsageRepository,
+                       ApplicationEventPublisher eventPublisher, HashidsCodec hashidsCodec) {
         this.roomRepository = roomRepository;
         this.motelRepository = motelRepository;
+        this.rentalServiceRepository = rentalServiceRepository;
+        this.serviceUsageRepository = serviceUsageRepository;
         this.eventPublisher = eventPublisher;
         this.hashidsCodec = hashidsCodec;
     }
@@ -69,11 +81,11 @@ public class RoomService {
     private RoomResult createInternal(Long motelId, RoomCreateCommand command) {
         Motel motel = requireMotel(motelId);
 
-        if (roomRepository.existsByMotelIdAndRoomNumber(motelId, command.roomNumber())) {
-            throw BaseException.conflict("Room number '" + command.roomNumber() + "' already exists in this motel");
+        if (roomRepository.existsByMotelIdAndRoomNumberAndDeletedFalse(motelId, command.roomNumber())) {
+            throw BaseException.conflict("Số phòng '" + command.roomNumber() + "' đã tồn tại trong khu trọ này");
         }
         if (command.floor() > motel.getTotalFloors()) {
-            throw BaseException.badRequest("Floor " + command.floor() + " exceeds motel total floors (" + motel.getTotalFloors() + ")");
+            throw BaseException.badRequest("Tầng " + command.floor() + " vượt quá số tầng của khu trọ (" + motel.getTotalFloors() + ")");
         }
 
         Room room = new Room();
@@ -86,7 +98,24 @@ public class RoomService {
         room.setCurrentResidentsCount(0);
         room.setDescription(command.description());
 
-        RoomResult result = toResult(roomRepository.save(room));
+        Room savedRoom = roomRepository.save(room);
+
+        // Auto-assign mandatory services for this motel to the newly created room
+        List<RentalService> mandatoryServices = rentalServiceRepository.findByMotelIdAndMandatory(motelId, true);
+        for (RentalService service : mandatoryServices) {
+            if (serviceUsageRepository.findActiveByRoomIdAndServiceId(savedRoom.getId(), service.getId()).isEmpty()) {
+                ServiceUsage usage = new ServiceUsage();
+                usage.setRoomId(savedRoom.getId());
+                usage.setServiceId(service.getId());
+                usage.setRegisteredQuantity(1);
+                usage.setStatus(ServiceUsage.ServiceUsageStatus.ACTIVE);
+                usage.setRegisteredAt(OffsetDateTime.now());
+                usage.setUpdatedAt(OffsetDateTime.now());
+                serviceUsageRepository.save(usage);
+            }
+        }
+
+        RoomResult result = toResult(savedRoom);
         UUID tenantId = SecurityUtils.requireTenantId();
         eventPublisher.publishEvent(new RoomCreatedEvent(
                 tenantId, SecurityUtils.getCurrentUserId(), SecurityUtils.getCurrentRole(),
@@ -124,8 +153,8 @@ public class RoomService {
 
         if (command.roomNumber() != null && !command.roomNumber().isBlank()) {
             if (!command.roomNumber().equals(room.getRoomNumber())
-                    && roomRepository.existsByMotelIdAndRoomNumber(motelId, command.roomNumber())) {
-                throw BaseException.conflict("Room number '" + command.roomNumber() + "' already exists");
+                    && roomRepository.existsByMotelIdAndRoomNumberAndDeletedFalse(motelId, command.roomNumber())) {
+                throw BaseException.conflict("Số phòng '" + command.roomNumber() + "' đã tồn tại");
             }
             room.setRoomNumber(command.roomNumber());
         }
@@ -177,7 +206,7 @@ public class RoomService {
         Room room = findRoom(motelId, roomId);
         if (room.getStatus() != RoomStatus.EMPTY) {
             throw new BaseException(HttpStatus.CONFLICT, "ROOM_NOT_EMPTY",
-                    "Can only delete rooms with EMPTY status. Current status: " + room.getStatus());
+                    "Chỉ có thể xóa phòng ở trạng thái Trống. Trạng thái hiện tại: " + room.getStatus());
         }
         room.setDeleted(true);
         roomRepository.save(room);
@@ -206,7 +235,7 @@ public class RoomService {
         try {
             return RoomStatus.valueOf(status);
         } catch (IllegalArgumentException e) {
-            throw BaseException.badRequest("Invalid room status: " + status);
+            throw BaseException.badRequest("Trạng thái phòng không hợp lệ: " + status);
         }
     }
 

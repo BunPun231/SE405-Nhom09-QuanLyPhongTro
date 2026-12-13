@@ -111,23 +111,23 @@ public class ContractService {
         
         // Validate input
         if (command.roomId() == null || command.roomId() <= 0) {
-            throw BaseException.badRequest("roomId: must be valid");
+            throw BaseException.badRequest("Mã phòng không hợp lệ");
         }
         if ((command.primaryResidentUserId() == null || command.primaryResidentUserId().isBlank())
                 && (command.primaryResidentPhone() == null || command.primaryResidentPhone().isBlank())) {
-            throw BaseException.badRequest("primaryResidentUserId or primaryResidentPhone: required");
+            throw BaseException.badRequest("Cần cung cấp khách thuê đại diện (chọn khách có sẵn hoặc nhập số điện thoại)");
         }
         if (command.rentPrice() == null || command.rentPrice().compareTo(BigDecimal.ZERO) <= 0) {
-            throw BaseException.badRequest("rentPrice: must be positive");
+            throw BaseException.badRequest("Giá thuê phải lớn hơn 0");
         }
         if (command.startDate() == null || command.endDate() == null) {
-            throw BaseException.badRequest("startDate and endDate: required");
+            throw BaseException.badRequest("Ngày bắt đầu và ngày kết thúc là bắt buộc");
         }
         if (!command.endDate().isAfter(command.startDate())) {
-            throw BaseException.badRequest("endDate: must be after startDate");
+            throw BaseException.badRequest("Ngày kết thúc phải sau ngày bắt đầu");
         }
         if (command.depositAmount() == null || command.depositAmount().compareTo(BigDecimal.ZERO) <= 0) {
-            throw BaseException.badRequest("depositAmount: must be positive");
+            throw BaseException.badRequest("Tiền cọc phải lớn hơn 0");
         }
 
         Room room = roomRepository.findById(command.roomId())
@@ -137,10 +137,10 @@ public class ContractService {
             .orElseThrow(() -> BaseException.notFound("Motel", motelId));
 
         if (room.getStatus() != RoomStatus.EMPTY && room.getStatus() != RoomStatus.DEPOSITED) {
-            throw BaseException.conflict("Room must be EMPTY or DEPOSITED to create contract");
+            throw BaseException.conflict("Phòng phải ở trạng thái Trống hoặc Đã đặt cọc để tạo hợp đồng");
         }
         if (contractRepository.existsActiveByRoomId(tenantId, room.getId())) {
-            throw BaseException.conflict("Room already has an active contract");
+            throw BaseException.conflict("Phòng đã có hợp đồng đang hiệu lực");
         }
 
         UUID primaryResidentId = resolvePrimaryResident(tenantId, command);
@@ -217,10 +217,10 @@ public class ContractService {
                 .orElseThrow(() -> BaseException.notFound("Contract", id));
 
         if (!contract.getStatus().equals(Contract.ContractStatus.DRAFT)) {
-            throw BaseException.badRequest("Only DRAFT contracts can be activated");
+            throw BaseException.badRequest("Chỉ có thể kích hoạt hợp đồng ở trạng thái Nháp");
         }
         if (contract.getDepositStatus() != Contract.DepositStatus.PAID) {
-            throw BaseException.badRequest("Deposit must be PAID before activation");
+            throw BaseException.badRequest("Phải thu tiền cọc trước khi kích hoạt hợp đồng");
         }
 
         contract.activate();
@@ -392,7 +392,7 @@ public class ContractService {
                 .orElseThrow(() -> BaseException.notFound("Contract", contractId));
 
         if (contract.getStatus() != Contract.ContractStatus.ACTIVE) {
-            throw BaseException.badRequest("Only ACTIVE contracts can be adjusted");
+            throw BaseException.badRequest("Chỉ có thể điều chỉnh hợp đồng đang hiệu lực");
         }
 
         ContractAdjustmentType type = parseAdjustmentType(request.type());
@@ -442,10 +442,10 @@ public class ContractService {
                 .orElseThrow(() -> BaseException.notFound("Contract", id));
 
         if (contract.getStatus() == Contract.ContractStatus.CANCELED) {
-            throw BaseException.badRequest("Contract is already canceled");
+            throw BaseException.badRequest("Hợp đồng đã bị hủy");
         }
         if (contract.getStatus() == Contract.ContractStatus.LIQUIDATED) {
-            throw BaseException.badRequest("Cannot cancel a liquidated contract");
+            throw BaseException.badRequest("Không thể hủy hợp đồng đã tất toán");
         }
 
         String oldStatus = contract.getStatus().name();
@@ -480,7 +480,7 @@ public class ContractService {
                 .orElseThrow(() -> BaseException.notFound("Contract", id));
 
         if (contract.getDepositStatus() != Contract.DepositStatus.UNPAID) {
-            throw BaseException.badRequest("Deposit must be UNPAID to collect");
+            throw BaseException.badRequest("Chỉ có thể thu cọc khi tiền cọc đang ở trạng thái Chưa thu");
         }
 
         String oldDepositStatus = contract.getDepositStatus().name();
@@ -521,7 +521,7 @@ public class ContractService {
                 .orElseThrow(() -> BaseException.notFound("Contract", id));
 
         if (contract.getDepositStatus() != Contract.DepositStatus.PAID) {
-            throw BaseException.badRequest("Deposit must be PAID to refund");
+            throw BaseException.badRequest("Chỉ có thể hoàn cọc khi tiền cọc đã được thu");
         }
 
         String oldDepositStatus = contract.getDepositStatus().name();
@@ -543,7 +543,7 @@ public class ContractService {
                 .orElseThrow(() -> BaseException.notFound("Contract", id));
 
         if (contract.getDepositStatus() != Contract.DepositStatus.PAID) {
-            throw BaseException.badRequest("Deposit must be PAID to deduct");
+            throw BaseException.badRequest("Chỉ có thể khấu trừ cọc khi tiền cọc đã được thu");
         }
 
         String oldDepositStatus = contract.getDepositStatus().name();
@@ -565,12 +565,12 @@ public class ContractService {
 
     private ContractAdjustmentType parseAdjustmentType(String type) {
         if (type == null || type.isBlank()) {
-            throw BaseException.badRequest("type: required");
+            throw BaseException.badRequest("Loại điều chỉnh là bắt buộc");
         }
         try {
             return ContractAdjustmentType.valueOf(type);
         } catch (IllegalArgumentException ex) {
-            throw BaseException.badRequest("type: invalid value");
+            throw BaseException.badRequest("Loại điều chỉnh không hợp lệ");
         }
     }
 
@@ -582,13 +582,13 @@ public class ContractService {
         }
 
         if (command.primaryResidentPhone() == null || command.primaryResidentPhone().isBlank()) {
-            throw BaseException.badRequest("primaryResidentPhone: required");
+            throw BaseException.badRequest("Số điện thoại khách thuê là bắt buộc");
         }
         if (command.primaryResidentFullName() == null || command.primaryResidentFullName().isBlank()) {
-            throw BaseException.badRequest("primaryResidentFullName: required");
+            throw BaseException.badRequest("Họ tên khách thuê là bắt buộc");
         }
         if (command.primaryResidentIdCardNumber() == null || command.primaryResidentIdCardNumber().isBlank()) {
-            throw BaseException.badRequest("primaryResidentIdCardNumber: required");
+            throw BaseException.badRequest("Số CCCD khách thuê là bắt buộc");
         }
 
         return residentService.create(new ResidentCreateCommand(
@@ -640,7 +640,7 @@ public class ContractService {
         try {
             return Contract.DepositStatus.valueOf(status);
         } catch (IllegalArgumentException ex) {
-            throw BaseException.badRequest("depositStatus: invalid value");
+            throw BaseException.badRequest("Trạng thái tiền cọc không hợp lệ");
         }
     }
 
@@ -666,7 +666,7 @@ public class ContractService {
                 Integer quantity = item.quantity();
                 if (service.getChargeType() == ChargeType.PER_QUANTITY) {
                     if (quantity == null || quantity < 1) {
-                        throw BaseException.badRequest("quantity: required for PER_QUANTITY services");
+                        throw BaseException.badRequest("Số lượng là bắt buộc với dịch vụ tính theo số lượng");
                     }
                 }
 
@@ -698,38 +698,59 @@ public class ContractService {
     }
 
     private void syncServiceUsages(Long roomId, List<ContractServiceItem> serviceItems) {
-        if (serviceItems == null || serviceItems.isEmpty()) {
-            return;
+        if (serviceItems == null) {
+            serviceItems = List.of();
+        }
+
+        List<ServiceUsage> existingUsages = serviceUsageRepository.findBillableByRoomId(roomId);
+        java.util.Set<Long> contractServiceIds = serviceItems.stream()
+                .map(ContractServiceItem::getServiceId)
+                .collect(java.util.stream.Collectors.toSet());
+
+        for (ServiceUsage usage : existingUsages) {
+            if (!contractServiceIds.contains(usage.getServiceId())) {
+                usage.setStatus(ServiceUsageStatus.CANCELLED);
+                usage.setUpdatedAt(OffsetDateTime.now());
+                serviceUsageRepository.save(usage);
+            }
         }
 
         for (ContractServiceItem item : serviceItems) {
-            if (serviceUsageRepository.findActiveByRoomIdAndServiceId(roomId, item.getServiceId()).isPresent()) {
-                continue;
-            }
+            java.util.Optional<ServiceUsage> existingOpt = serviceUsageRepository
+                    .findActiveByRoomIdAndServiceId(roomId, item.getServiceId());
 
-            ServiceUsage usage = new ServiceUsage();
-            usage.setRoomId(roomId);
-            usage.setServiceId(item.getServiceId());
-            usage.setRegisteredQuantity(item.getQuantity() != null ? item.getQuantity() : 1);
-            usage.setStatus(ServiceUsageStatus.ACTIVE);
-            usage.setRegisteredAt(OffsetDateTime.now());
-            usage.setUpdatedAt(OffsetDateTime.now());
-            ServiceUsage savedUsage = serviceUsageRepository.save(usage);
-            
-            if (item.getStartIndex() != null) {
-                MeterReading reading = new MeterReading();
-                reading.setTenantId(SecurityUtils.requireTenantId());
-                reading.setRoomId(roomId);
-                reading.setServiceUsageId(savedUsage.getId());
-                reading.setBillingMonth(LocalDate.now().withDayOfMonth(1));
-                reading.setOldReading(item.getStartIndex());
-                reading.setNewReading(item.getStartIndex());
-                reading.setConsumption(BigDecimal.ZERO);
-                reading.setStatus(MeterReading.MeterReadingStatus.APPROVED);
-                reading.setApprovedBy(SecurityUtils.getCurrentUserId());
-                reading.setCreatedAt(OffsetDateTime.now());
-                reading.setUpdatedAt(OffsetDateTime.now());
-                meterReadingRepository.save(reading);
+            if (existingOpt.isPresent()) {
+                ServiceUsage existing = existingOpt.get();
+                if (item.getQuantity() != null && !item.getQuantity().equals(existing.getRegisteredQuantity())) {
+                    existing.setRegisteredQuantity(item.getQuantity());
+                    existing.setUpdatedAt(OffsetDateTime.now());
+                    serviceUsageRepository.save(existing);
+                }
+            } else {
+                ServiceUsage usage = new ServiceUsage();
+                usage.setRoomId(roomId);
+                usage.setServiceId(item.getServiceId());
+                usage.setRegisteredQuantity(item.getQuantity() != null ? item.getQuantity() : 1);
+                usage.setStatus(ServiceUsageStatus.ACTIVE);
+                usage.setRegisteredAt(OffsetDateTime.now());
+                usage.setUpdatedAt(OffsetDateTime.now());
+                ServiceUsage savedUsage = serviceUsageRepository.save(usage);
+
+                if (item.getStartIndex() != null) {
+                    MeterReading reading = new MeterReading();
+                    reading.setTenantId(SecurityUtils.requireTenantId());
+                    reading.setRoomId(roomId);
+                    reading.setServiceUsageId(savedUsage.getId());
+                    reading.setBillingMonth(LocalDate.now().withDayOfMonth(1));
+                    reading.setOldReading(item.getStartIndex());
+                    reading.setNewReading(item.getStartIndex());
+                    reading.setConsumption(BigDecimal.ZERO);
+                    reading.setStatus(MeterReading.MeterReadingStatus.APPROVED);
+                    reading.setApprovedBy(SecurityUtils.getCurrentUserId());
+                    reading.setCreatedAt(OffsetDateTime.now());
+                    reading.setUpdatedAt(OffsetDateTime.now());
+                    meterReadingRepository.save(reading);
+                }
             }
         }
     }
