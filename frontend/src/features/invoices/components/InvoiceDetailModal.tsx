@@ -301,29 +301,30 @@ export function InvoiceDetailModal({ isOpen, onClose, invoice, onCollectPayment,
             )}
           </div>
 
-          <div className="flex justify-between pt-4 border-t-2 border-brand-deep/20 font-bold">
-            <span className="text-base text-brand-ink">{isSettlement ? "Tổng cộng các khoản phí" : "Tổng cộng"}</span>
-            <span className="text-xl text-rose-600">{formatCurrency(invoice.totalAmount)}</span>
-          </div>
-
-          {isSettlement && (
-            <>
-              {depositDeduction > 0 && (
-                <div className="flex justify-between text-sm pt-2 text-emerald-600 font-medium">
-                  <span>Khấu trừ tiền cọc</span>
-                  <span>-{formatCurrency(depositDeduction)}</span>
+          <div className="pt-4 border-t-2 border-brand-deep/20">
+            {isSettlement ? (
+              <>
+                <div className="flex justify-between font-bold">
+                  <span className="text-base text-brand-ink">
+                    {finalPayable > 0 ? "Số tiền khách cần đóng" : finalPayable < 0 ? "Số tiền hoàn lại khách" : "Đã thanh toán đủ"}
+                  </span>
+                  <span className={finalPayable > 0 ? "text-xl text-rose-600" : "text-xl text-emerald-600"}>
+                    {formatCurrency(Math.abs(finalPayable))}
+                  </span>
                 </div>
-              )}
-              <div className="flex justify-between pt-2 border-t border-slate-200 font-bold">
-                <span className="text-base text-brand-ink">
-                  {finalPayable > 0 ? "Số tiền khách cần đóng" : finalPayable < 0 ? "Số tiền hoàn lại khách" : "Đã thanh toán đủ"}
-                </span>
-                <span className={finalPayable > 0 ? "text-xl text-rose-600" : "text-xl text-emerald-600"}>
-                  {formatCurrency(Math.abs(finalPayable))}
-                </span>
+                {depositDeduction > 0 && invoice.status !== "PAID" && (
+                  <div className="text-xs text-emerald-600 font-medium text-right mt-1">
+                    Tổng phí: {formatCurrency(invoice.totalAmount)} • Đã trừ cọc: -{formatCurrency(depositDeduction)}
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="flex justify-between font-bold">
+                <span className="text-base text-brand-ink">Tổng cộng</span>
+                <span className="text-xl text-rose-600">{formatCurrency(invoice.totalAmount)}</span>
               </div>
-            </>
-          )}
+            )}
+          </div>
         </div>
 
         {/* Bảng kê chi tiết các khoản tiền đóng góp */}

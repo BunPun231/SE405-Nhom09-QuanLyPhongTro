@@ -43,6 +43,8 @@ import java.util.Comparator;
 @Service
 public class SettlementService {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(SettlementService.class);
+
     private final ContractRepository contractRepository;
     private final InvoiceRepository invoiceRepository;
     private final InvoiceDetailRepository invoiceDetailRepository;
@@ -228,6 +230,35 @@ public class SettlementService {
       SettlementComputation comp = computeSettlement(contract, command.moveOutDate(), command.finalElectricReading(), command.finalWaterReading(), command.damages());
 
         BigDecimal remainingDeposit = comp.deposit();
+        log.info("Settlement deposit allocation start: contractId={}, totalDeposit={}", contract.getId(), remainingDeposit);
+
+        // 1. Create SETTLEMENT invoice and deduct deposit into it FIRST
+        Invoice invoice = new Invoice();
+        invoice.setTenantId(tenantId);
+        invoice.setContractId(contract.getId());
+        invoice.setRoomId(contract.getRoomId());
+        invoice.setBillingMonth(comp.moveOutDate().withDayOfMonth(1));
+        invoice.setInvoiceType(Invoice.InvoiceType.SETTLEMENT);
+        invoice.setTotalAmount(comp.settlementTotal());
+        invoice.setDueDate(java.time.LocalDate.now());
+        invoice.setCreatedAt(OffsetDateTime.now());
+        invoice.setUpdatedAt(OffsetDateTime.now());
+
+        BigDecimal settlementDeduct = comp.settlementTotal().min(remainingDeposit);
+        invoice.setBalanceDeduction(settlementDeduct);
+        invoice.setPaidAmount(BigDecimal.ZERO);
+        remainingDeposit = remainingDeposit.subtract(settlementDeduct);
+
+        BigDecimal settlementRemaining = invoice.getTotalAmount().subtract(invoice.getBalanceDeduction());
+        invoice.setStatus(settlementRemaining.compareTo(BigDecimal.ZERO) <= 0
+            ? Invoice.InvoiceStatus.PAID
+            : Invoice.InvoiceStatus.PENDING);
+
+        Invoice savedInvoice = invoiceRepository.save(invoice);
+        log.info("Settlement invoice created: id={}, totalAmount={}, balanceDeduction={}, remainingDepositAfterSettlement={}",
+            savedInvoice.getId(), savedInvoice.getTotalAmount(), savedInvoice.getBalanceDeduction(), remainingDeposit);
+
+        // 2. Deduct any leftover deposit into old unpaid invoices
         BigDecimal oldDebtDeducted = BigDecimal.ZERO;
 
         for (Invoice pending : comp.unpaidInvoices()) {
@@ -248,32 +279,8 @@ public class SettlementService {
                 pending.setStatus(Invoice.InvoiceStatus.PAID);
             }
             invoiceRepository.save(pending);
+            log.info("Deducted leftover deposit into old invoice: id={}, deducted={}, remainingDeposit={}", pending.getId(), toDeduct, remainingDeposit);
         }
-
-        Invoice invoice = new Invoice();
-        invoice.setTenantId(tenantId);
-        invoice.setContractId(contract.getId());
-        invoice.setRoomId(contract.getRoomId());
-        invoice.setBillingMonth(comp.moveOutDate().withDayOfMonth(1));
-        invoice.setInvoiceType(Invoice.InvoiceType.SETTLEMENT);
-        invoice.setTotalAmount(comp.settlementTotal());
-        invoice.setDueDate(java.time.LocalDate.now());
-        invoice.setCreatedAt(OffsetDateTime.now());
-        invoice.setUpdatedAt(OffsetDateTime.now());
-
-        BigDecimal settlementDeduct = comp.settlementTotal().min(remainingDeposit);
-        invoice.setBalanceDeduction(settlementDeduct);
-        invoice.setPaidAmount(BigDecimal.ZERO);
-        remainingDeposit = remainingDeposit.subtract(settlementDeduct);
-
-        BigDecimal settlementRemaining = invoice.getTotalAmount().subtract(invoice.getBalanceDeduction());
-        if (settlementRemaining.compareTo(BigDecimal.ZERO) <= 0) {
-            invoice.setStatus(Invoice.InvoiceStatus.PAID);
-        } else {
-            invoice.setStatus(Invoice.InvoiceStatus.PENDING);
-        }
-        
-        Invoice savedInvoice = invoiceRepository.save(invoice);
 
         List<InvoiceDetail> allDetails = new ArrayList<>();
         allDetails.addAll(comp.damageDetails());

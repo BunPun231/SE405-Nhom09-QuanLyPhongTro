@@ -30,6 +30,10 @@ public class InvoiceRepositoryAdapter implements InvoiceRepository {
     @Override
     public Invoice save(Invoice invoice) {
         InvoiceEntity entity = mapper.toEntity(invoice);
+        // Defensive: never let critical financial fields fall through as null/0
+        entity.setTotalAmount(invoice.getTotalAmount() != null ? invoice.getTotalAmount() : java.math.BigDecimal.ZERO);
+        entity.setPaidAmount(invoice.getPaidAmount() != null ? invoice.getPaidAmount() : java.math.BigDecimal.ZERO);
+        entity.setBalanceDeduction(invoice.getBalanceDeduction() != null ? invoice.getBalanceDeduction() : java.math.BigDecimal.ZERO);
         return mapper.toDomain(jpaRepository.save(entity));
     }
 
