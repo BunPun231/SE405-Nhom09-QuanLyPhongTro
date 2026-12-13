@@ -406,11 +406,6 @@ export function InvoiceListPage() {
                     <div className="font-bold text-brand-ink">
                       {formatCurrency(invoice.remainingAmount ?? (invoice.totalAmount - (invoice.balanceDeduction || 0)))}
                     </div>
-                    {(invoice.balanceDeduction || 0) > 0 && invoice.status !== "PAID" && (
-                      <div className="text-xs text-emerald-600 font-medium">
-                        Tổng phí: {formatCurrency(invoice.totalAmount)} • Đã trừ cọc: -{formatCurrency(invoice.balanceDeduction)}
-                      </div>
-                    )}
                   </TableCell>
                   <TableCell>
                     <div className="text-sm text-emerald-700 font-medium">{formatCurrency(invoice.paidAmount)}</div>

@@ -299,6 +299,12 @@ export function InvoiceDetailModal({ isOpen, onClose, invoice, onCollectPayment,
             ) : (
               <div className="text-center text-slate-400 py-4">Không có chi tiết các khoản phí</div>
             )}
+            {isSettlement && depositDeduction > 0 && (
+              <div className="flex justify-between py-2.5 last:pb-0 text-emerald-600">
+                <span className="font-semibold">Tiền cọc</span>
+                <span className="font-bold">-{formatCurrency(depositDeduction)}</span>
+              </div>
+            )}
           </div>
 
           <div className="pt-4 border-t-2 border-brand-deep/20">
@@ -312,11 +318,6 @@ export function InvoiceDetailModal({ isOpen, onClose, invoice, onCollectPayment,
                     {formatCurrency(Math.abs(finalPayable))}
                   </span>
                 </div>
-                {depositDeduction > 0 && invoice.status !== "PAID" && (
-                  <div className="text-xs text-emerald-600 font-medium text-right mt-1">
-                    Tổng phí: {formatCurrency(invoice.totalAmount)} • Đã trừ cọc: -{formatCurrency(depositDeduction)}
-                  </div>
-                )}
               </>
             ) : (
               <div className="flex justify-between font-bold">
@@ -324,25 +325,6 @@ export function InvoiceDetailModal({ isOpen, onClose, invoice, onCollectPayment,
                 <span className="text-xl text-rose-600">{formatCurrency(invoice.totalAmount)}</span>
               </div>
             )}
-          </div>
-        </div>
-
-        {/* Bảng kê chi tiết các khoản tiền đóng góp */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
-          <h3 className="text-xs font-bold text-slate-500 border-b border-slate-100 pb-2 uppercase tracking-wide">
-            Chi tiết các khoản tiền đóng góp
-          </h3>
-          <div className="divide-y divide-slate-100 text-sm">
-            {feeItems.map((item: any, idx: number) => (
-              <div key={idx} className="flex justify-between items-center py-2.5">
-                <span className="text-slate-700 font-semibold">{item.serviceName}</span>
-                <span className="text-slate-900 font-mono font-bold text-brand-ink">{formatCurrency(item.totalCost)}</span>
-              </div>
-            ))}
-            <div className="flex justify-between items-center pt-3 font-bold text-rose-600 border-t border-slate-100">
-              <span className="text-base">Tổng cộng hóa đơn</span>
-              <span className="text-xl font-mono">{formatCurrency(invoice.totalAmount)}</span>
-            </div>
           </div>
         </div>
 
