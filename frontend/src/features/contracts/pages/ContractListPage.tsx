@@ -13,14 +13,13 @@ import { motelService, roomService, type MotelResult, type RoomResult } from "@/
 import { residentService, type ResidentResult } from "@/services/residentService";
 import { extractError } from "@/lib/api";
 import { SettlementModal } from "../components/SettlementModal";
-import { ConfirmSettlementModal } from "../components/ConfirmSettlementModal";
 import { CreateContractModal } from "../components/CreateContractModal";
 import { ContractTemplateModal } from "../components/ContractTemplateModal";
 
 // ============ STATUS HELPERS ============
 export const STATUS_BADGE: Record<string, React.ReactNode> = {
   ACTIVE: <Badge variant="success">Đang hiệu lực</Badge>,
-  DRAFT: <Badge variant="warning">Nháp / Chờ kích hoạt</Badge>,
+  DRAFT: <Badge variant="warning">Chờ kích hoạt</Badge>,
   PENDING: <Badge variant="warning">Chờ ký</Badge>,
   PENDING_LIQUIDATION: <Badge variant="warning">Chờ tất toán</Badge>,
   LIQUIDATED: <Badge variant="default">Đã tất toán</Badge>,
@@ -406,7 +405,6 @@ function ContractCard({
   roomName,
   onViewDetail,
   onSettlement,
-  onConfirmSettlement,
   onPrint,
 }: {
   contract: ContractResult;
@@ -414,7 +412,6 @@ function ContractCard({
   roomName: string;
   onViewDetail: () => void;
   onSettlement: () => void;
-  onConfirmSettlement: () => void;
   onPrint: () => void;
 }) {
   return (
@@ -441,7 +438,7 @@ function ContractCard({
           </div>
         </div>
       </div>
-      <div className="pt-3 border-t border-slate-100 flex gap-2">
+      <div className="pt-3 border-t border-slate-100 flex flex-wrap gap-2">
         <Button variant="outline" size="sm" className="flex-1" onClick={onViewDetail}>
           Chi tiết
         </Button>
@@ -450,8 +447,9 @@ function ContractCard({
         </Button>
         {contract.status === "ACTIVE" && (
           <Button
-            variant="danger"
+            variant="outline"
             size="sm"
+            className="bg-amber-50 text-amber-600 hover:text-amber-700 hover:bg-amber-100 border-amber-300 disabled:opacity-50 disabled:cursor-not-allowed"
             onClick={onSettlement}
             disabled={contract.depositStatus === "UNPAID"}
             title={contract.depositStatus === "UNPAID" ? "Không thể tất toán khi chưa hoàn tất thu tiền cọc" : undefined}
@@ -463,10 +461,10 @@ function ContractCard({
           <Button
             variant="outline"
             size="sm"
-            className="text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 border-emerald-200"
-            onClick={onConfirmSettlement}
+            className="bg-emerald-50 text-emerald-700 hover:text-emerald-800 hover:bg-emerald-100 border-emerald-200"
+            onClick={onSettlement}
           >
-            Hoàn tất
+            Hoàn tất tất toán
           </Button>
         )}
       </div>
@@ -490,8 +488,7 @@ export function ContractListPage() {
   const [totalPages, setTotalPages] = useState(0);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [selectedContract, setSelectedContract] = useState<ContractResult | null>(null);
-  const [settlementContractId, setSettlementContractId] = useState<number | null>(null);
-  const [confirmSettlementContractId, setConfirmSettlementContractId] = useState<number | null>(null);
+  const [settlementContract, setSettlementContract] = useState<ContractResult | null>(null);
   const [viewMode, setViewMode] = useState<"table" | "grid">("table");
 
   // For listing, we need a motelId — load first available motel
@@ -707,8 +704,7 @@ export function ContractListPage() {
                 residentName={getResidentName(contract.primaryResidentUserId)}
                 roomName={getRoomName(contract.roomId)}
                 onViewDetail={() => setSelectedContract(contract)}
-                onSettlement={() => setSettlementContractId(contract.id)}
-                onConfirmSettlement={() => setConfirmSettlementContractId(contract.id)}
+                onSettlement={() => setSettlementContract(contract)}
                 onPrint={() => setPrintingContract(contract)}
               />
             ))}
@@ -769,8 +765,8 @@ export function ContractListPage() {
                         <Button
                           variant="outline"
                           size="sm"
-                          className="text-amber-600 hover:text-amber-700 hover:bg-amber-50 border-amber-200 disabled:opacity-50 disabled:cursor-not-allowed"
-                          onClick={() => setSettlementContractId(contract.id)}
+                          className="bg-amber-50 text-amber-600 hover:text-amber-700 hover:bg-amber-100 border-amber-300 disabled:opacity-50 disabled:cursor-not-allowed"
+                          onClick={() => setSettlementContract(contract)}
                           disabled={contract.depositStatus === "UNPAID"}
                           title={contract.depositStatus === "UNPAID" ? "Không thể tất toán khi chưa hoàn tất thu tiền cọc" : undefined}
                         >
@@ -782,8 +778,8 @@ export function ContractListPage() {
                         <Button
                           variant="outline"
                           size="sm"
-                          className="text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 border-emerald-200"
-                          onClick={() => setConfirmSettlementContractId(contract.id)}
+                          className="bg-emerald-50 text-emerald-700 hover:text-emerald-800 hover:bg-emerald-100 border-emerald-200"
+                          onClick={() => setSettlementContract(contract)}
                         >
                           <CheckCircle2 size={14} className="mr-1.5" />
                           Hoàn tất tất toán
@@ -850,33 +846,17 @@ export function ContractListPage() {
         />
       )}
 
-      {settlementContractId && (
+      {settlementContract && (
         <SettlementModal
-          isOpen={!!settlementContractId}
-          onClose={() => setSettlementContractId(null)}
-          contractId={settlementContractId}
+          isOpen={!!settlementContract}
+          onClose={() => setSettlementContract(null)}
+          contract={settlementContract}
           onSuccess={() => {
-            setSettlementContractId(null);
+            setSettlementContract(null);
             fetchContracts();
           }}
         />
       )}
-
-      {confirmSettlementContractId && (() => {
-        const contract = contracts.find((c) => c.id === confirmSettlementContractId);
-        if (!contract) return null;
-        return (
-          <ConfirmSettlementModal
-            isOpen
-            onClose={() => setConfirmSettlementContractId(null)}
-            contract={contract}
-            onSuccess={() => {
-              setConfirmSettlementContractId(null);
-              fetchContracts();
-            }}
-          />
-        );
-      })()}
     </div>
   );
 }

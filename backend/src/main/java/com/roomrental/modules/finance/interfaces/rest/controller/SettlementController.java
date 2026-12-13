@@ -34,6 +34,17 @@ public class SettlementController {
         return ResponseEntity.ok().build();
     }
 
+    @GetMapping("/contract/{contractId}")
+    @PreAuthorize("hasAnyRole('MANAGER', 'ADMIN')")
+    @Operation(summary = "Get settlement summary for contract if exists")
+    public ResponseEntity<SettlementResult> getSettlement(@PathVariable Long contractId) {
+        SettlementResult result = service.getSettlement(contractId);
+        if (result == null) {
+            return ResponseEntity.notFound().build();
+        }
+        return ResponseEntity.ok(result);
+    }
+
     @PostMapping("/calculate")
     @PreAuthorize("hasAnyRole('MANAGER', 'ADMIN')")
     @Operation(summary = "Calculate settlement balance for a contract (UC80)")

@@ -36,6 +36,7 @@ import java.time.OffsetDateTime;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.Comparator;
 
@@ -80,6 +81,65 @@ public class SettlementService {
         this.transactionRepository = transactionRepository;
         this.strategyFactory = strategyFactory;
         this.eventPublisher = eventPublisher;
+    }
+
+    @Transactional(readOnly = true)
+    public SettlementResult getSettlement(Long contractId) {
+        UUID tenantId = SecurityUtils.requireTenantId();
+        Contract contract = contractRepository.findByIdAndTenantId(contractId, tenantId)
+            .orElseThrow(() -> BaseException.notFound("Contract", contractId));
+
+        Optional<Invoice> settlementInv = invoiceRepository.findSettlementByContractId(contractId);
+        if (settlementInv.isPresent()) {
+            Invoice inv = settlementInv.get();
+            List<InvoiceDetail> details = invoiceDetailRepository.findByInvoiceId(inv.getId());
+            BigDecimal deposit = contract.getDepositAmount() != null ? contract.getDepositAmount() : BigDecimal.ZERO;
+
+            BigDecimal finalUtilities = details.stream()
+                .filter(d -> d.getServiceId() != null)
+                .map(InvoiceDetail::getLineTotal)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+            BigDecimal proRatedRent = details.stream()
+                .filter(d -> d.getServiceId() == null && d.getDescription() != null && d.getDescription().toLowerCase().contains("phòng"))
+                .map(InvoiceDetail::getLineTotal)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+            BigDecimal repairFees = details.stream()
+                .filter(d -> d.getServiceId() == null && (d.getDescription() == null || !d.getDescription().toLowerCase().contains("phòng")))
+                .map(InvoiceDetail::getLineTotal)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+            BigDecimal currentDebt = invoiceRepository.findUnpaidByContractId(contractId).stream()
+                .filter(i -> !i.getId().equals(inv.getId()))
+                .map(Invoice::getRemainingAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+            BigDecimal totalAmount = inv.getTotalAmount() != null ? inv.getTotalAmount() : BigDecimal.ZERO;
+            BigDecimal balanceDeduction = inv.getBalanceDeduction() != null ? inv.getBalanceDeduction() : BigDecimal.ZERO;
+            BigDecimal remainingAmount = inv.getRemainingAmount();
+            BigDecimal netAmount = deposit.subtract(currentDebt).subtract(totalAmount);
+
+            List<InvoiceDetailResult> detailResults = details.stream()
+                .map(d -> new InvoiceDetailResult(d.getId(), d.getDescription(), d.getQuantity(), d.getUnitPrice(), d.getLineTotal(), d.getServiceId()))
+                .toList();
+
+            return new SettlementResult(
+                contractId,
+                deposit,
+                currentDebt,
+                proRatedRent,
+                finalUtilities,
+                repairFees,
+                netAmount,
+                inv.getId(),
+                totalAmount,
+                balanceDeduction,
+                remainingAmount,
+                detailResults
+            );
+        }
+        return null;
     }
 
     @Transactional

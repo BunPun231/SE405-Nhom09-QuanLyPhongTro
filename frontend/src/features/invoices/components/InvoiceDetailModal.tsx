@@ -116,6 +116,10 @@ export function InvoiceDetailModal({ isOpen, onClose, invoice, onCollectPayment,
         totalCost: calculateItemCost(item),
       }));
 
+  const isSettlement = invoice.invoiceType === "SETTLEMENT";
+  const depositDeduction = invoice.balanceDeduction || 0;
+  const finalPayable = invoice.totalAmount - depositDeduction;
+
   const handlePrint = () => {
     const printWindow = window.open("", "_blank");
     if (!printWindow) return;
@@ -204,7 +208,16 @@ export function InvoiceDetailModal({ isOpen, onClose, invoice, onCollectPayment,
             </p>
           </div>
           <div className="text-right">
-            {STATUS_BADGE[invoice.status]}
+            {isSettlement ? (
+              <span className="inline-block mb-1 rounded-full bg-purple-100 text-purple-700 px-3 py-1 text-xs font-semibold">
+                Tất toán
+              </span>
+            ) : (
+              <span className="inline-block mb-1 rounded-full bg-slate-100 text-slate-600 px-3 py-1 text-xs font-semibold">
+                Hàng tháng
+              </span>
+            )}
+            <div>{STATUS_BADGE[invoice.status]}</div>
             {invoice.dueDate && (
               <p className="text-xs text-slate-400 mt-2">
                 Hạn thanh toán: {new Date(invoice.dueDate).toLocaleDateString("vi-VN")}
@@ -292,6 +305,23 @@ export function InvoiceDetailModal({ isOpen, onClose, invoice, onCollectPayment,
             <span className="text-base text-brand-ink">Tổng cộng</span>
             <span className="text-xl text-rose-600">{formatCurrency(invoice.totalAmount)}</span>
           </div>
+
+          {isSettlement && depositDeduction > 0 && (
+            <>
+              <div className="flex justify-between text-sm pt-2 text-emerald-600 font-medium">
+                <span>Khấu trừ tiền cọc</span>
+                <span>-{formatCurrency(depositDeduction)}</span>
+              </div>
+              <div className="flex justify-between pt-2 border-t border-slate-200 font-bold">
+                <span className="text-base text-brand-ink">
+                  {finalPayable > 0 ? "Khách cần đóng thêm" : finalPayable < 0 ? "Hoàn lại khách" : "Không còn phải đóng"}
+                </span>
+                <span className={finalPayable > 0 ? "text-xl text-rose-600" : "text-xl text-emerald-600"}>
+                  {formatCurrency(Math.abs(finalPayable))}
+                </span>
+              </div>
+            </>
+          )}
         </div>
 
         {/* Bảng kê chi tiết các khoản tiền đóng góp */}
