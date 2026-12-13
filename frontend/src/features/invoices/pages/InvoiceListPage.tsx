@@ -32,9 +32,12 @@ function GenerateInvoiceModal({
 }) {
   const [motels, setMotels] = useState<MotelResult[]>([]);
   const [motelId, setMotelId] = useState("");
-  const [billingMonth, setBillingMonth] = useState(
-    new Date().toISOString().slice(0, 7)
-  );
+  const [billingMonth, setBillingMonth] = useState(() => {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    return `${year}-${month}`;
+  });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<{ generatedCount: number } | null>(null);
@@ -163,6 +166,12 @@ export function InvoiceListPage() {
   const [previewQrInvoice, setPreviewQrInvoice] = useState<InvoiceResult | null>(null);
   const [motels, setMotels] = useState<MotelResult[]>([]);
   const [selectedMotelId, setSelectedMotelId] = useState<number | null>(null);
+  const [selectedMonth, setSelectedMonth] = useState<string | undefined>(() => {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    return `${year}-${month}`;
+  });
 
 
   useEffect(() => {
@@ -224,6 +233,7 @@ export function InvoiceListPage() {
   }, [selectedInvoice]);
 
   const filtered = invoices.filter((inv) => {
+    if (selectedMonth && !(inv.billingMonth && inv.billingMonth.startsWith(selectedMonth))) return false;
     if (!search) return true;
     const q = search.toLowerCase();
     return String(inv.id).includes(q) || String(inv.roomId).includes(q);
@@ -327,6 +337,13 @@ export function InvoiceListPage() {
               <option value="PAID">Đã thanh toán</option>
               <option value="VOID">Đã hủy</option>
             </select>
+            <input
+              id="invoice-month-filter"
+              type="month"
+              value={selectedMonth || ""}
+              onChange={(e) => { setSelectedMonth(e.target.value || undefined); setPage(0); }}
+              className="h-10 rounded-xl border border-slate-200 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-brand-deep/20 bg-white"
+            />
           </div>
 
         </div>

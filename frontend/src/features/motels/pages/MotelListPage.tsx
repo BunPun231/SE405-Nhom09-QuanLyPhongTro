@@ -22,19 +22,28 @@ const ROOM_STATUS_LABEL: Record<string, string> = {
 };
 
 const ROOM_STATUS_COLOR: Record<string, string> = {
-  AVAILABLE: "bg-emerald-100 text-emerald-700 border-emerald-200",
-  RENTED: "bg-blue-100 text-blue-700 border-blue-200",
+  AVAILABLE: "bg-emerald-100 text-emerald-800 border-emerald-300",
+  RENTED: "bg-blue-200 text-blue-800 border-blue-400",
   DEPOSITED: "bg-violet-100 text-violet-700 border-violet-200",
-  REPAIRING: "bg-amber-100 text-amber-700 border-amber-200",
+  REPAIRING: "bg-amber-200 text-amber-800 border-amber-400",
   OUT_OF_BUSINESS: "bg-slate-100 text-slate-500 border-slate-200",
 };
 
-const ROOM_CARD_BORDER: Record<string, string> = {
-  AVAILABLE: "hover:border-emerald-400",
-  RENTED: "hover:border-blue-400",
-  DEPOSITED: "hover:border-violet-400",
-  REPAIRING: "hover:border-amber-400",
-  OUT_OF_BUSINESS: "opacity-60",
+// Full-card tint by status for at-a-glance recognition
+const ROOM_CARD_STYLE: Record<string, string> = {
+  AVAILABLE: "bg-emerald-50 border-emerald-300 hover:border-emerald-500",
+  RENTED: "bg-blue-50 border-blue-300 hover:border-blue-500",
+  DEPOSITED: "bg-violet-50 border-violet-300 hover:border-violet-500",
+  REPAIRING: "bg-amber-50 border-amber-300 hover:border-amber-500",
+  OUT_OF_BUSINESS: "bg-slate-100 border-slate-200 opacity-60",
+};
+
+const ROOM_CARD_ACCENT: Record<string, string> = {
+  AVAILABLE: "text-emerald-700",
+  RENTED: "text-blue-700",
+  DEPOSITED: "text-violet-700",
+  REPAIRING: "text-amber-700",
+  OUT_OF_BUSINESS: "text-slate-500",
 };
 
 export function MotelListPage() {
@@ -264,12 +273,12 @@ export function MotelListPage() {
                       <button
                         key={room.id}
                         onClick={() => setSelectedRoom(room)}
-                        className={`cursor-pointer bg-white border border-slate-200 rounded-2xl p-4 text-left transition-all ${
-                          ROOM_CARD_BORDER[room.status] ?? "hover:border-brand-deep"
+                        className={`cursor-pointer border rounded-2xl p-4 text-left transition-all ${
+                          ROOM_CARD_STYLE[room.status] ?? "bg-white border-slate-200 hover:border-brand-deep"
                         } hover:shadow-md`}
                       >
                         <div className="flex justify-between items-start mb-3">
-                          <span className="font-bold text-brand-ink text-lg leading-none">
+                          <span className={`font-bold text-lg leading-none ${ROOM_CARD_ACCENT[room.status] ?? "text-brand-ink"}`}>
                             {room.roomNumber}
                           </span>
                           <span
@@ -280,7 +289,7 @@ export function MotelListPage() {
                             {ROOM_STATUS_LABEL[room.status] ?? room.status}
                           </span>
                         </div>
-                        <div className="text-xs text-slate-500 space-y-1">
+                        <div className="text-xs text-slate-600 space-y-1">
                           {room.area && <p>{room.area} m²</p>}
                           <p className="font-semibold text-brand-deep text-sm">
                             {formatCurrency(room.basePrice)}

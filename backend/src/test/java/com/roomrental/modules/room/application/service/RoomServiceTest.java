@@ -35,6 +35,8 @@ class RoomServiceTest {
 
     @Mock private RoomRepository roomRepository;
     @Mock private MotelRepository motelRepository;
+    @Mock private com.roomrental.modules.service.domain.repository.RentalServiceRepository rentalServiceRepository;
+    @Mock private com.roomrental.modules.finance.domain.repository.ServiceUsageRepository serviceUsageRepository;
     @Mock private ApplicationEventPublisher eventPublisher;
     @Mock private com.roomrental.common.util.HashidsCodec hashidsCodec;
     @InjectMocks private RoomService roomService;

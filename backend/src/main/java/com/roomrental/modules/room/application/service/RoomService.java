@@ -23,6 +23,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.roomrental.common.util.HashidsCodec;
 
+import com.roomrental.modules.service.domain.model.RentalService;
+import com.roomrental.modules.service.domain.repository.RentalServiceRepository;
+import com.roomrental.modules.finance.domain.model.ServiceUsage;
+import com.roomrental.modules.finance.domain.repository.ServiceUsageRepository;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -35,12 +40,19 @@ public class RoomService {
 
     private final RoomRepository roomRepository;
     private final MotelRepository motelRepository;
+    private final RentalServiceRepository rentalServiceRepository;
+    private final ServiceUsageRepository serviceUsageRepository;
     private final ApplicationEventPublisher eventPublisher;
     private final HashidsCodec hashidsCodec;
 
-    public RoomService(RoomRepository roomRepository, MotelRepository motelRepository, ApplicationEventPublisher eventPublisher, HashidsCodec hashidsCodec) {
+    public RoomService(RoomRepository roomRepository, MotelRepository motelRepository,
+                       RentalServiceRepository rentalServiceRepository,
+                       ServiceUsageRepository serviceUsageRepository,
+                       ApplicationEventPublisher eventPublisher, HashidsCodec hashidsCodec) {
         this.roomRepository = roomRepository;
         this.motelRepository = motelRepository;
+        this.rentalServiceRepository = rentalServiceRepository;
+        this.serviceUsageRepository = serviceUsageRepository;
         this.eventPublisher = eventPublisher;
         this.hashidsCodec = hashidsCodec;
     }
@@ -86,7 +98,24 @@ public class RoomService {
         room.setCurrentResidentsCount(0);
         room.setDescription(command.description());
 
-        RoomResult result = toResult(roomRepository.save(room));
+        Room savedRoom = roomRepository.save(room);
+
+        // Auto-assign mandatory services for this motel to the newly created room
+        List<RentalService> mandatoryServices = rentalServiceRepository.findByMotelIdAndMandatory(motelId, true);
+        for (RentalService service : mandatoryServices) {
+            if (serviceUsageRepository.findActiveByRoomIdAndServiceId(savedRoom.getId(), service.getId()).isEmpty()) {
+                ServiceUsage usage = new ServiceUsage();
+                usage.setRoomId(savedRoom.getId());
+                usage.setServiceId(service.getId());
+                usage.setRegisteredQuantity(1);
+                usage.setStatus(ServiceUsage.ServiceUsageStatus.ACTIVE);
+                usage.setRegisteredAt(OffsetDateTime.now());
+                usage.setUpdatedAt(OffsetDateTime.now());
+                serviceUsageRepository.save(usage);
+            }
+        }
+
+        RoomResult result = toResult(savedRoom);
         UUID tenantId = SecurityUtils.requireTenantId();
         eventPublisher.publishEvent(new RoomCreatedEvent(
                 tenantId, SecurityUtils.getCurrentUserId(), SecurityUtils.getCurrentRole(),

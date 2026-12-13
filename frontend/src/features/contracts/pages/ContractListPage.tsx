@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
-import { Plus, Search, FileSignature, AlertCircle, RefreshCw, ChevronDown, Clock, CheckCircle2, XCircle, Ban } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { Plus, Search, FileSignature, AlertCircle, RefreshCw, ChevronDown, Clock, CheckCircle2, XCircle, Ban, Layers, FileText } from "lucide-react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTourGuide } from "@/hooks/useTourGuide";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -17,7 +17,7 @@ import { CreateContractModal } from "../components/CreateContractModal";
 import { ContractTemplateModal } from "../components/ContractTemplateModal";
 
 // ============ STATUS HELPERS ============
-const STATUS_BADGE: Record<string, React.ReactNode> = {
+export const STATUS_BADGE: Record<string, React.ReactNode> = {
   ACTIVE: <Badge variant="success">Đang hiệu lực</Badge>,
   DRAFT: <Badge variant="warning">Nháp / Chờ kích hoạt</Badge>,
   PENDING: <Badge variant="warning">Chờ ký</Badge>,
@@ -37,7 +37,7 @@ const DEPOSIT_BADGE: Record<string, React.ReactNode> = {
 };
 
 // ============ CONTRACT DETAIL MODAL ============
-function ContractDetailModal({
+export function ContractDetailModal({
   contract,
   onClose,
   onRefresh,
@@ -399,9 +399,68 @@ function ContractDetailModal({
   );
 }
 
+function ContractCard({
+  contract,
+  residentName,
+  roomName,
+  onViewDetail,
+  onSettlement,
+  onPrint,
+}: {
+  contract: ContractResult;
+  residentName: string;
+  roomName: string;
+  onViewDetail: () => void;
+  onSettlement: () => void;
+  onPrint: () => void;
+}) {
+  return (
+    <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm hover:shadow-md transition-all flex flex-col justify-between">
+      <div>
+        <div className="flex justify-between items-start mb-3">
+          <div>
+            <span className="text-xs font-mono text-slate-400">{contract.contractCode || `#${contract.id}`}</span>
+            <h3 className="font-bold text-brand-ink text-base">{roomName}</h3>
+          </div>
+          {STATUS_BADGE[contract.status]}
+        </div>
+        <div className="space-y-1.5 text-xs text-slate-600 mb-4">
+          <p><span className="text-slate-400">Khách thuê:</span> <strong className="text-slate-800">{residentName}</strong></p>
+          <p><span className="text-slate-400">Thời hạn:</span> {contract.startDate} → {contract.endDate}</p>
+          <p className="font-semibold text-brand-deep text-sm">
+            {formatCurrency(contract.rentPrice)}
+            <span className="font-normal text-slate-400 text-xs">/tháng</span>
+          </p>
+          <div className="flex items-center gap-2 pt-1">
+            <span className="text-slate-400">Tiền cọc:</span>
+            <span>{formatCurrency(contract.depositAmount)}</span>
+            {DEPOSIT_BADGE[contract.depositStatus]}
+          </div>
+        </div>
+      </div>
+      <div className="pt-3 border-t border-slate-100 flex gap-2">
+        <Button variant="outline" size="sm" className="flex-1" onClick={onViewDetail}>
+          Chi tiết
+        </Button>
+        <Button variant="outline" size="sm" onClick={onPrint}>
+          In HD
+        </Button>
+        {contract.status === "ACTIVE" && (
+          <Button variant="danger" size="sm" onClick={onSettlement}>
+            Tất toán
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // ============ MAIN PAGE ============
 export function ContractListPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const roomIdFromUrl = searchParams.get("roomId");
+
   const { refreshStatus } = useTourGuide();
   const [contracts, setContracts] = useState<ContractResult[]>([]);
   const [loading, setLoading] = useState(true);
@@ -413,6 +472,7 @@ export function ContractListPage() {
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [selectedContract, setSelectedContract] = useState<ContractResult | null>(null);
   const [settlementContractId, setSettlementContractId] = useState<number | null>(null);
+  const [viewMode, setViewMode] = useState<"table" | "grid">("table");
 
   // For listing, we need a motelId — load first available motel
   const [motels, setMotels] = useState<MotelResult[]>([]);
@@ -467,6 +527,20 @@ export function ContractListPage() {
   useEffect(() => {
     fetchContracts();
   }, [fetchContracts]);
+
+  const getRoomName = (roomId: number) => {
+    const r = rooms.find((room) => room.id === roomId);
+    return r ? `P.${r.roomNumber}` : `ID: ${roomId}`;
+  };
+
+  useEffect(() => {
+    if (roomIdFromUrl && contracts.length > 0) {
+      const target = contracts.find(c => c.roomId === parseInt(roomIdFromUrl, 10) && c.status === "ACTIVE");
+      if (target) {
+        setSelectedContract(target);
+      }
+    }
+  }, [roomIdFromUrl, contracts]);
 
   const getResidentName = (userId?: string) => {
     if (!userId) return "-";
@@ -570,18 +644,24 @@ export function ContractListPage() {
               {motels.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
             </select>
           </div>
-          <select
-            id="contract-status-filter"
-            value={statusFilter}
-            onChange={(e) => { setStatusFilter(e.target.value); setPage(0); }}
-            className={selectClass}
-          >
-            <option value="">Tất cả trạng thái</option>
-            <option value="ACTIVE">Đang hiệu lực</option>
-            <option value="PENDING_LIQUIDATION">Chờ tất toán</option>
-            <option value="LIQUIDATED">Đã tất toán</option>
-            <option value="CANCELLED">Đã hủy</option>
-          </select>
+          <div className="flex items-center gap-2">
+            <select
+              id="contract-status-filter"
+              value={statusFilter}
+              onChange={(e) => { setStatusFilter(e.target.value); setPage(0); }}
+              className={selectClass}
+            >
+              <option value="">Tất cả trạng thái</option>
+              <option value="ACTIVE">Đang hiệu lực</option>
+              <option value="PENDING_LIQUIDATION">Chờ tất toán</option>
+              <option value="LIQUIDATED">Đã tất toán</option>
+              <option value="CANCELLED">Đã hủy</option>
+            </select>
+            <Button variant="outline" size="sm" className="h-10 px-3" onClick={() => setViewMode(viewMode === "table" ? "grid" : "table")}>
+              {viewMode === "table" ? <Layers size={16} className="mr-1.5" /> : <FileText size={16} className="mr-1.5" />}
+              {viewMode === "table" ? "Sơ đồ phòng" : "Dạng bảng"}
+            </Button>
+          </div>
         </div>
 
         {loading ? (
@@ -597,6 +677,20 @@ export function ContractListPage() {
               <Plus size={16} className="mr-2" />
               Tạo hợp đồng đầu tiên
             </Button>
+          </div>
+        ) : viewMode === "grid" ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 p-5">
+            {filtered.map((contract) => (
+              <ContractCard
+                key={contract.id}
+                contract={contract}
+                residentName={getResidentName(contract.primaryResidentUserId)}
+                roomName={getRoomName(contract.roomId)}
+                onViewDetail={() => setSelectedContract(contract)}
+                onSettlement={() => setSettlementContractId(contract.id)}
+                onPrint={() => setPrintingContract(contract)}
+              />
+            ))}
           </div>
         ) : (
           <Table>
