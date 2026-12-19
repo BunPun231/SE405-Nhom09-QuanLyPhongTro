@@ -1,4 +1,4 @@
-import 'dart:io';
+﻿import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:image_cropper/image_cropper.dart';
 import '../../../core/constants/app_colors.dart';
@@ -11,7 +11,6 @@ class MeterOcrPreviewResult {
 }
 
 /// Hiện dialog xem trước kết quả OCR đồng hồ, cho phép người dùng tự crop lại vùng số.
-/// Trả về [MeterOcrPreviewResult] khi xác nhận, hoặc null nếu huỷ.
 Future<MeterOcrPreviewResult?> showMeterOcrPreviewDialog({
   required BuildContext context,
   required String originalPath,
@@ -39,6 +38,7 @@ class _MeterOcrPreviewSheetState extends State<_MeterOcrPreviewSheet> {
   final TextEditingController _readingCtrl = TextEditingController();
   bool _loading = true;
   String? _error;
+  String? _processedPath;
 
   @override
   void initState() {
@@ -65,6 +65,7 @@ class _MeterOcrPreviewSheetState extends State<_MeterOcrPreviewSheet> {
       if (!mounted) return;
       setState(() {
         _loading = false;
+        _processedPath = result.processedImagePath;
         if (result.reading != null) {
           _readingCtrl.text = result.reading!.toStringAsFixed(0);
           _error = null;
@@ -76,7 +77,7 @@ class _MeterOcrPreviewSheetState extends State<_MeterOcrPreviewSheet> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = 'Lỗi nhận diện: $e';
+        _error = 'Lỗi nhận diện: ';
       });
     }
   }
@@ -147,22 +148,48 @@ class _MeterOcrPreviewSheetState extends State<_MeterOcrPreviewSheet> {
               ],
             ),
             const SizedBox(height: 16),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(14),
-              child: Image.file(
-                File(widget.originalPath),
-                height: 180,
-                width: double.infinity,
-                fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) => Container(
-                  height: 120,
-                  color: const Color(0xFFE2E8F0),
-                  child: const Center(child: Icon(Icons.broken_image, color: AppColors.textSecondaryLight)),
+            // Ảnh đã xử lý / crop làm preview chính
+            if (_processedPath != null) ...[
+              ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: Image.file(
+                  File(_processedPath!),
+                  height: 160,
+                  width: double.infinity,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => Container(
+                    height: 120,
+                    color: const Color(0xFFE2E8F0),
+                    child: const Center(child: Icon(Icons.broken_image, color: AppColors.textSecondaryLight)),
+                  ),
                 ),
               ),
+              const SizedBox(height: 6),
+              const Text('Vùng số đã cắt & xử lý (dùng để nhận diện)', style: TextStyle(fontSize: 11, color: AppColors.textSecondaryLight)),
+              const SizedBox(height: 10),
+            ],
+            // Thumbnail ảnh gốc toàn cảnh
+            Row(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: Image.file(
+                    File(widget.originalPath),
+                    height: 50,
+                    width: 90,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => const SizedBox(),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                const Expanded(
+                  child: Text(
+                    'Ảnh gốc toàn cảnh (sẽ upload làm minh chứng)',
+                    style: TextStyle(fontSize: 11, color: AppColors.textSecondaryLight, fontStyle: FontStyle.italic),
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 6),
-            const Text('Ảnh gốc sẽ được lưu làm minh chứng', style: TextStyle(fontSize: 11, color: AppColors.textSecondaryLight)),
             const SizedBox(height: 16),
             if (_loading)
               const Padding(
@@ -209,7 +236,7 @@ class _MeterOcrPreviewSheetState extends State<_MeterOcrPreviewSheet> {
                   child: Row(children: [
                     const Icon(Icons.warning_amber_rounded, size: 16, color: AppColors.danger),
                     const SizedBox(width: 8),
-                    Expanded(child: Text('Chỉ số mới nhỏ hơn chỉ số cũ (${widget.oldReading!.toStringAsFixed(0)})!', style: const TextStyle(fontSize: 12, color: AppColors.danger))),
+                    Expanded(child: Text('Chỉ số mới nhỏ hơn chỉ số cũ ()!', style: const TextStyle(fontSize: 12, color: AppColors.danger))),
                   ]),
                 ),
               ],

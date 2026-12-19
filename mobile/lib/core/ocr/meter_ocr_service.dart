@@ -1,4 +1,6 @@
+﻿import 'package:flutter/foundation.dart';
 import 'mlkit_ocr_engine.dart';
+import 'ocr_engine.dart';
 import 'image_preprocessing.dart';
 import 'ocr_validation.dart';
 
@@ -17,33 +19,60 @@ class MeterOcrResult {
 }
 
 class MeterOcrService {
-  final MlKitOcrEngine _engine = MlKitOcrEngine();
+  final OcrEngine _engine;
 
-  /// Quét từ ảnh gốc toàn cảnh: auto-crop vùng trung tâm 4:1 trước khi OCR.
+  MeterOcrService({OcrEngine? engine}) : _engine = engine ?? MlKitOcrEngine();
+
   Future<MeterOcrResult> extractReading(String imagePath) =>
       _extract(imagePath, autoCrop: true);
 
-  /// Quét từ vùng ảnh người dùng đã tự crop: bỏ qua auto-crop, chỉ enhance + deskew.
-  Future<MeterOcrResult> extractFromCroppedRegion(String imagePath) =>
-      _extract(imagePath, autoCrop: false);
+  Future<MeterOcrResult> extractFromCroppedRegion(String croppedPath) =>
+      _extract(croppedPath, autoCrop: false);
 
   Future<MeterOcrResult> _extract(String imagePath, {required bool autoCrop}) async {
-    // 1. Enhance: grayscale + contrast 1.3 (+ auto-crop center 4:1 nếu cần)
+    debugPrint('METER INPUT PATH:  (autoCrop: )');
+
     final enhancedPath = autoCrop
         ? await ImagePreprocessor.enhanceForMeter(imagePath)
         : await ImagePreprocessor.enhanceForMeterNoCrop(imagePath);
 
-    // 2. Auto-deskew
     final deskewedPath = await ImagePreprocessor.autoDeskew(enhancedPath, _engine);
 
-    // 3. Recognize text
     final result = await _engine.recognizeText(deskewedPath);
     final rawText = result.fullText;
+    debugPrint('METER RAW OCR: ');
 
-    // 4. Post-processing: substitute characters FIRST, then strip non-digits
-    final cleanedDigits = OcrValidation.cleanMeterDigits(rawText);
+    String? bestCandidate;
+    for (final line in result.lines) {
+      final lineText = line.text.trim();
+      if (lineText.isEmpty) continue;
+      if (OcrValidation.isTechnicalLine(lineText)) {
+        debugPrint('METER SKIP TECH LINE: ');
+        continue;
+      }
 
-    if (!OcrValidation.isValidMeterReading(cleanedDigits)) {
+      final cleaned = OcrValidation.cleanMeterDigits(lineText);
+      debugPrint('METER LINE: "" -> CLEANED: ""');
+      if (OcrValidation.isValidMeterReading(cleaned)) {
+        bestCandidate = cleaned;
+        break;
+      }
+    }
+
+    if (bestCandidate == null) {
+      final nonTechLines = result.lines
+          .map((l) => l.text.trim())
+          .where((t) => t.isNotEmpty && !OcrValidation.isTechnicalLine(t))
+          .join(' ');
+      final fallbackCleaned = OcrValidation.cleanMeterDigits(nonTechLines);
+      if (OcrValidation.isValidMeterReading(fallbackCleaned)) {
+        bestCandidate = fallbackCleaned;
+      }
+    }
+
+    debugPrint('METER BEST CANDIDATE: ');
+
+    if (bestCandidate == null || !OcrValidation.isValidMeterReading(bestCandidate)) {
       return MeterOcrResult(
         reading: null,
         rawText: rawText,
@@ -52,7 +81,7 @@ class MeterOcrService {
       );
     }
 
-    final val = double.tryParse(cleanedDigits);
+    final val = double.tryParse(bestCandidate);
     if (val == null) {
       return MeterOcrResult(
         reading: null,
@@ -72,4 +101,3 @@ class MeterOcrService {
 
   Future<void> dispose() => _engine.dispose();
 }
-

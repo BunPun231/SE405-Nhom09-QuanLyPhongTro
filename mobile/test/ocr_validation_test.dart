@@ -66,4 +66,15 @@ void main() {
       expect(OcrValidation.isAdult(DateTime(2010, 1, 1), now: DateTime(2020, 1, 1)), isFalse);
     });
   });
+
+  group('OcrValidation.isTechnicalLine', () {
+    test('phát hiện các dòng thông số kỹ thuật', () {
+      expect(OcrValidation.isTechnicalLine('DN 15'), isTrue);
+      expect(OcrValidation.isTechnicalLine('PN10'), isTrue);
+      expect(OcrValidation.isTechnicalLine('Qn 1.5 m3/h'), isTrue);
+      expect(OcrValidation.isTechnicalLine('ISO 4064'), isTrue);
+      expect(OcrValidation.isTechnicalLine('Class B'), isTrue);
+      expect(OcrValidation.isTechnicalLine('0634'), isFalse);
+    });
+  });
 }

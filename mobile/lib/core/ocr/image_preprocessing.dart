@@ -53,14 +53,14 @@ class ImagePreprocessor {
     return outputFile.path;
   }
 
-  /// Enhance & crop center 4:1 strip for meter (grayscale + contrast 1.3)
+  /// Enhance & crop center 4:1 strip for meter (keep color, contrast 1.0 - no grayscale)
   static Future<String> enhanceForMeter(String imagePath) async {
     final bytes = await File(imagePath).readAsBytes();
     final decoded = img.decodeImage(bytes);
     if (decoded == null) return imagePath;
 
-    final gray = img.grayscale(decoded);
-    final enhanced = img.adjustColor(gray, contrast: 1.3);
+    // Giữ nguyên màu sắc, contrast = 1.0 (không chuyển xám vì số đỏ trên nền trắng)
+    final enhanced = img.adjustColor(decoded, contrast: 1.0);
 
     // Auto-crop center 4:1 aspect ratio strip
     final width = enhanced.width;
@@ -84,14 +84,13 @@ class ImagePreprocessor {
     return outputFile.path;
   }
 
-  /// Enhance without cropping (grayscale + contrast 1.3) — dùng khi user đã tự crop vùng số.
+  /// Enhance without cropping (keep color, contrast 1.0) — dùng khi user đã tự crop vùng số bằng ImageCropper.
   static Future<String> enhanceForMeterNoCrop(String imagePath) async {
     final bytes = await File(imagePath).readAsBytes();
     final decoded = img.decodeImage(bytes);
     if (decoded == null) return imagePath;
 
-    final gray = img.grayscale(decoded);
-    final enhanced = img.adjustColor(gray, contrast: 1.3);
+    final enhanced = img.adjustColor(decoded, contrast: 1.0);
 
     final outputPath = imagePath.replaceAll(RegExp(r'\.(jpg|png|jpeg)$', caseSensitive: false), '_meter_nocrop.jpg');
     final outputFile = File(outputPath.endsWith('_meter_nocrop.jpg') ? outputPath : '${imagePath}_meter_nocrop.jpg');

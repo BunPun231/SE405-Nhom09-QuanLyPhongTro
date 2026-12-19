@@ -64,4 +64,20 @@ class OcrValidation {
   static bool isValidMeterReading(String digits) {
     return digits.length >= 4 && digits.length <= 7;
   }
+
+  /// Check if line contains technical specification keywords for water/electricity meters
+  static bool isTechnicalLine(String line) {
+    final lower = line.toLowerCase();
+    return lower.contains('dn') ||
+        lower.contains('qn') ||
+        lower.contains('pn') ||
+        lower.contains('ps') ||
+        lower.contains('bar') ||
+        lower.contains('bac') ||
+        lower.contains('lxs') ||
+        lower.contains('iso') ||
+        lower.contains('class') ||
+        lower.contains('tp') ||
+        lower.contains('x0');
+  }
 }
