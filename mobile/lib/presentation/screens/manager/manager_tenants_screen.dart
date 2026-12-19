@@ -4,7 +4,11 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/services/resident_service.dart';
 import '../../../core/services/invoice_service.dart';
 import '../../../core/services/face_recognition_service.dart';
+import '../../../core/services/upload_service.dart';
+import '../../../core/ocr/cccd_ocr_service.dart';
+import '../../widgets/ocr_image_picker.dart';
 import '../tenant/face_register_screen.dart';
+import 'package:image_cropper/image_cropper.dart';
 
 class ManagerTenantsScreen extends StatefulWidget {
   const ManagerTenantsScreen({Key? key}) : super(key: key);
@@ -498,6 +502,55 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
   // ─────────────────────────────────────────────────────────────────────────────
   // MODAL: Thêm mới hoặc Cập nhật khách thuê (AddResidentModal trên Web FE)
   // ─────────────────────────────────────────────────────────────────────────────
+  /// Chụp/chọn ảnh mặt trước CCCD → cắt sát viền thẻ → OCR offline → tự động điền họ tên & số CCCD.
+  /// Trả về đường dẫn ảnh thẻ ĐÃ CẮT GỌN để lưu làm minh chứng (không lưu ảnh gốc dư nền).
+  Future<String?> _pickAndOcrCccd(
+    TextEditingController nameCtrl,
+    TextEditingController idCardCtrl,
+  ) async {
+    final path = await pickImagePath(context);
+    if (path == null || !mounted) return null;
+
+    // Cắt sát viền thẻ CCCD, cho phép xoay góc tự do.
+    final cropped = await ImageCropper().cropImage(
+      sourcePath: path,
+      aspectRatio: const CropAspectRatio(ratioX: 1.5, ratioY: 1.0),
+      compressQuality: 92,
+      uiSettings: [
+        AndroidUiSettings(
+          toolbarTitle: 'Cắt ảnh CCCD',
+          toolbarColor: AppColors.primary,
+          toolbarWidgetColor: Colors.white,
+          lockAspectRatio: false,
+          hideBottomControls: false,
+        ),
+        IOSUiSettings(title: 'Cắt ảnh CCCD', aspectRatioLockEnabled: false),
+      ],
+    );
+    if (cropped == null || !mounted) return null;
+
+    final result = await CccdOcrService().extractFromIdCard(cropped.path);
+    if (result.fullName != null && result.fullName!.isNotEmpty) {
+      nameCtrl.text = result.fullName!;
+    }
+    if (result.idNumber != null && result.idNumber!.isNotEmpty) {
+      idCardCtrl.text = result.idNumber!;
+    }
+
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(result.idNumber == null
+              ? 'Đã lấy ảnh CCCD nhưng chưa đọc rõ số. Vui lòng kiểm tra và nhập lại.'
+              : 'Đã tự động điền thông tin từ CCCD. Vui lòng kiểm tra lại.'),
+          backgroundColor: result.idNumber == null ? AppColors.warning : AppColors.success,
+        ),
+      );
+    }
+    // Ảnh thẻ đã cắt gọn + làm nét → lưu làm minh chứng.
+    return result.processedImagePath;
+  }
+
   void _showResidentFormSheet({ResidentResult? editingResident}) {
     final isEditing = editingResident != null;
     final nameCtrl =
@@ -506,6 +559,8 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
     final idCardCtrl =
         TextEditingController(text: editingResident?.idCardNumber ?? '');
     final emailCtrl = TextEditingController(text: editingResident?.email ?? '');
+    // Đường dẫn ảnh CCCD đã cắt gọn (chờ upload khi lưu hồ sơ).
+    String? cccdFrontPath;
 
     showModalBottomSheet(
       context: context,
@@ -576,7 +631,27 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 24),
+                const SizedBox(height: 20),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () async {
+                      final p = await _pickAndOcrCccd(nameCtrl, idCardCtrl);
+                      if (p != null) cccdFrontPath = p;
+                    },
+                    icon: const Icon(Icons.credit_card_rounded, size: 18),
+                    label: const Text('Chụp CCCD để tự động điền',
+                        style: TextStyle(fontWeight: FontWeight.bold)),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 46),
+                      foregroundColor: AppColors.primary,
+                      side: const BorderSide(color: AppColors.primary),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 20),
                 _buildField('Họ và tên *', nameCtrl, 'Nguyễn Văn A',
                     Icons.person_outline),
                 const SizedBox(height: 16),
@@ -659,6 +734,24 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
                           }
                           Navigator.pop(ctx);
                           try {
+                            // Upload ảnh CCCD đã cắt gọn (nếu có) làm minh chứng.
+                            String? cccdUrl;
+                            if (cccdFrontPath != null) {
+                              try {
+                                cccdUrl = await UploadService.uploadImage(
+                                    cccdFrontPath!,
+                                    folder: 'residents/idcard');
+                              } catch (e) {
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                        content: Text('Lỗi upload ảnh CCCD: $e'),
+                                        backgroundColor: AppColors.danger),
+                                  );
+                                }
+                                return;
+                              }
+                            }
                             if (isEditing) {
                               await ResidentService.update(
                                   editingResident.userId, {
@@ -667,6 +760,7 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
                                 'email': emailCtrl.text.trim().isNotEmpty
                                     ? emailCtrl.text.trim()
                                     : null,
+                                if (cccdUrl != null) 'idCardFrontUrl': cccdUrl,
                               });
                             } else {
                               await ResidentService.create(
@@ -676,6 +770,7 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
                                 email: emailCtrl.text.trim().isNotEmpty
                                     ? emailCtrl.text.trim()
                                     : null,
+                                idCardFrontUrl: cccdUrl,
                               );
                             }
                             _loadResidents();

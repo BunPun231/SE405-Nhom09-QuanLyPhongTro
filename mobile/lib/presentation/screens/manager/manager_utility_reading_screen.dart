@@ -3,6 +3,9 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/services/invoice_service.dart';
 import '../../../core/services/motel_service.dart';
 import '../../../core/services/service_service.dart';
+import '../../../core/services/upload_service.dart';
+import '../../widgets/ocr_image_picker.dart';
+import '../../widgets/meter_ocr_preview_dialog.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Data models for the room×service matrix
@@ -57,6 +60,9 @@ class _ManagerUtilityReadingScreenState extends State<ManagerUtilityReadingScree
 
   /// roomId -> các serviceId mà phòng đã đăng ký.
   Map<int, Set<int>> _roomServiceIds = {};
+
+  /// serviceId -> đường dẫn ảnh gốc toàn cảnh đồng hồ (chờ upload làm minh chứng).
+  final Map<int, String> _meterImagePaths = {};
 
   @override
   void initState() {
@@ -231,6 +237,32 @@ class _ManagerUtilityReadingScreenState extends State<ManagerUtilityReadingScree
     ));
   }
 
+  /// Chụp/chọn ảnh đồng hồ → OCR offline → điền vào ô chỉ số.
+  /// Lưu lại đường dẫn ảnh GỐC toàn cảnh để upload làm minh chứng khi gửi.
+  Future<void> _captureAndOcrMeter(
+    int serviceId,
+    String serviceName,
+    double oldReading,
+    TextEditingController ctrl,
+  ) async {
+    final path = await pickImagePath(context);
+    if (path == null || !mounted) return;
+
+    final result = await showMeterOcrPreviewDialog(
+      context: context,
+      originalPath: path,
+      oldReading: oldReading,
+    );
+    if (result == null) return;
+
+    // Ảnh minh chứng lưu lên hệ thống = ảnh gốc toàn cảnh (không dùng ảnh đã crop).
+    _meterImagePaths[serviceId] = result.originalPath;
+    if (result.reading != null) {
+      ctrl.text = result.reading!.toStringAsFixed(0);
+    }
+    if (mounted) _showSnack('Đã chụp ảnh đồng hồ $serviceName', success: true);
+  }
+
   void _showSubmitReadingSheet(int roomId, String roomNumber) {
     final rowData = _tableData.firstWhere((r) => r.roomId == roomId);
     final ctrls = <int, TextEditingController>{};
@@ -303,6 +335,14 @@ class _ManagerUtilityReadingScreenState extends State<ManagerUtilityReadingScree
                             ),
                           ),
                         ])),
+                        const SizedBox(width: 6),
+                        IconButton(
+                          onPressed: () => _captureAndOcrMeter(cell.serviceId, cell.serviceName, cell.oldReading, ctrls[cell.serviceId]!),
+                          icon: const Icon(Icons.camera_alt_outlined, size: 20, color: AppColors.primary),
+                          tooltip: 'Chụp đồng hồ (OCR)',
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                        ),
                       ]),
                   ]),
                 );
@@ -314,18 +354,48 @@ class _ManagerUtilityReadingScreenState extends State<ManagerUtilityReadingScree
               const SizedBox(width: 12),
               Expanded(flex: 2, child: ElevatedButton(
                 onPressed: () async {
-                  Navigator.pop(ctx);
-                  bool submitted = false;
+                  // 1. Thu thập & validate chỉ số trước.
+                  final toSubmit = <int, double>{};
                   for (final cell in rowData.services) {
                     if (cell.currentReading?.status == 'APPROVED') continue;
                     final val = double.tryParse(ctrls[cell.serviceId]?.text ?? '');
                     if (val == null) continue;
                     if (val < cell.oldReading) { _showSnack('Chỉ số ${cell.serviceName} phải >= đầu kỳ!'); return; }
-                    submitted = true;
-                    try { await MeterReadingService.submit(roomId: roomId, serviceId: cell.serviceId, billingMonth: '$_billingMonth-01', newReading: val); } catch (e) { if (mounted) _showSnack('Lỗi ${cell.serviceName}: $e'); }
+                    toSubmit[cell.serviceId] = val;
                   }
+                  if (toSubmit.isEmpty) { _showSnack('Vui lòng nhập ít nhất một chỉ số!'); return; }
+
+                  // 2. Upload ảnh minh chứng (ảnh GỐC toàn cảnh mặt đồng hồ).
+                  final imageUrls = <int, String>{};
+                  for (final serviceId in toSubmit.keys) {
+                    final path = _meterImagePaths[serviceId];
+                    if (path == null) continue;
+                    try {
+                      imageUrls[serviceId] = await UploadService.uploadImage(path, folder: 'meters');
+                    } catch (e) {
+                      if (mounted) _showSnack('Lỗi upload ảnh minh chứng: $e');
+                      return;
+                    }
+                  }
+
+                  // 3. Gửi chỉ số kèm URL ảnh minh chứng.
+                  if (!mounted) return;
+                  Navigator.pop(ctx);
+                  for (final entry in toSubmit.entries) {
+                    try {
+                      await MeterReadingService.submit(
+                        roomId: roomId,
+                        serviceId: entry.key,
+                        billingMonth: '$_billingMonth-01',
+                        newReading: entry.value,
+                        readingImageUrl: imageUrls[entry.key],
+                      );
+                    } catch (e) { if (mounted) _showSnack('Lỗi gửi chỉ số: $e'); }
+                  }
+                  _meterImagePaths.clear();
                   for (final c in ctrls.values) c.dispose();
-                  if (submitted) { _fetchData(); _showSnack('Đã lưu chỉ số!', success: true); } else { _showSnack('Vui lòng nhập ít nhất một chỉ số!'); }
+                  _fetchData();
+                  _showSnack('Đã lưu chỉ số!', success: true);
                 },
                 style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 14), elevation: 0, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
                 child: const Text('Lưu tất cả', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),

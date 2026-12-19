@@ -3,6 +3,9 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/services/contract_service.dart';
 import '../../../core/services/service_service.dart';
 import '../../../core/services/invoice_service.dart';
+import '../../../core/services/upload_service.dart';
+import '../../widgets/ocr_image_picker.dart';
+import '../../widgets/meter_ocr_preview_dialog.dart';
 
 class _TenantServiceCell {
   final int serviceId;
@@ -35,6 +38,9 @@ class _TenantUtilityReadingScreenState extends State<TenantUtilityReadingScreen>
   bool _isLoading = true;
   String? _error;
   late String _billingMonth;
+
+  /// serviceId -> đường dẫn ảnh gốc toàn cảnh đồng hồ (chờ upload làm minh chứng).
+  final Map<int, String> _meterImagePaths = {};
 
   @override
   void initState() {
@@ -147,6 +153,36 @@ class _TenantUtilityReadingScreenState extends State<TenantUtilityReadingScreen>
         _billingMonth = '${picked.year}-${picked.month.toString().padLeft(2, '0')}';
       });
       _loadData();
+    }
+  }
+
+  /// Chụp/chọn ảnh đồng hồ → OCR offline → điền vào ô chỉ số.
+  /// Lưu lại đường dẫn ảnh GỐC toàn cảnh để upload làm minh chứng khi gửi.
+  Future<void> _captureAndOcrMeter(
+    int serviceId,
+    String serviceName,
+    double oldReading,
+    TextEditingController ctrl,
+  ) async {
+    final path = await pickImagePath(context);
+    if (path == null || !mounted) return;
+
+    final result = await showMeterOcrPreviewDialog(
+      context: context,
+      originalPath: path,
+      oldReading: oldReading,
+    );
+    if (result == null) return;
+
+    // Ảnh minh chứng lưu lên hệ thống = ảnh gốc toàn cảnh (không dùng ảnh đã crop).
+    _meterImagePaths[serviceId] = result.originalPath;
+    if (result.reading != null) {
+      ctrl.text = result.reading!.toStringAsFixed(0);
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Đã chụp ảnh đồng hồ $serviceName'), backgroundColor: AppColors.success),
+      );
     }
   }
 
@@ -287,6 +323,15 @@ class _TenantUtilityReadingScreenState extends State<TenantUtilityReadingScreen>
                                     ),
                                   ),
                                 ),
+                                const SizedBox(width: 6),
+                                if (!approved)
+                                  IconButton(
+                                    onPressed: () => _captureAndOcrMeter(cell.serviceId, cell.serviceName, cell.oldReading, ctrls[cell.serviceId]!),
+                                    icon: const Icon(Icons.camera_alt_outlined, size: 20, color: AppColors.primary),
+                                    tooltip: 'Chụp đồng hồ (OCR)',
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                                  ),
                               ],
                             ),
                           ],
@@ -317,9 +362,8 @@ class _TenantUtilityReadingScreenState extends State<TenantUtilityReadingScreen>
                     flex: 2,
                     child: ElevatedButton(
                       onPressed: () async {
-                        Navigator.pop(ctx);
-                        bool submitted = false;
-
+                        // 1. Thu thập & validate chỉ số trước.
+                        final toSubmit = <int, double>{};
                         for (final cell in cells) {
                           if (cell.currentReading?.status == 'APPROVED') continue;
                           final text = ctrls[cell.serviceId]?.text.trim() ?? '';
@@ -335,39 +379,63 @@ class _TenantUtilityReadingScreenState extends State<TenantUtilityReadingScreen>
                             }
                             return;
                           }
-
-                          submitted = true;
-                          try {
-                            await MeterReadingService.submit(
-                              roomId: _roomId!,
-                              serviceId: cell.serviceId,
-                              billingMonth: '$_billingMonth-01',
-                              newReading: val,
-                            );
-                          } catch (e) {
-                            if (mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text('Lỗi gửi ${cell.serviceName}: $e'), backgroundColor: AppColors.danger),
-                              );
-                            }
-                          }
+                          toSubmit[cell.serviceId] = val;
                         }
 
-                        for (final c in ctrls.values) c.dispose();
-
-                        if (submitted) {
-                          _loadData();
-                          if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Đã gửi chỉ số thành công! Chờ quản lý duyệt.'), backgroundColor: AppColors.success),
-                            );
-                          }
-                        } else {
+                        if (toSubmit.isEmpty) {
                           if (mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(content: Text('Vui lòng nhập chỉ số mới.')),
                             );
                           }
+                          return;
+                        }
+
+                        // 2. Upload ảnh minh chứng (ảnh GỐC toàn cảnh mặt đồng hồ).
+                        final imageUrls = <int, String>{};
+                        for (final serviceId in toSubmit.keys) {
+                          final path = _meterImagePaths[serviceId];
+                          if (path == null) continue;
+                          try {
+                            imageUrls[serviceId] = await UploadService.uploadImage(path, folder: 'meters');
+                          } catch (e) {
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('Lỗi upload ảnh minh chứng: $e'), backgroundColor: AppColors.danger),
+                              );
+                            }
+                            return;
+                          }
+                        }
+
+                        // 3. Gửi chỉ số kèm URL ảnh minh chứng.
+                        if (!mounted) return;
+                        Navigator.pop(ctx);
+                        for (final entry in toSubmit.entries) {
+                          try {
+                            await MeterReadingService.submit(
+                              roomId: _roomId!,
+                              serviceId: entry.key,
+                              billingMonth: '$_billingMonth-01',
+                              newReading: entry.value,
+                              readingImageUrl: imageUrls[entry.key],
+                            );
+                          } catch (e) {
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('Lỗi gửi chỉ số: $e'), backgroundColor: AppColors.danger),
+                              );
+                            }
+                          }
+                        }
+
+                        _meterImagePaths.clear();
+                        for (final c in ctrls.values) c.dispose();
+                        _loadData();
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Đã gửi chỉ số thành công! Chờ quản lý duyệt.'), backgroundColor: AppColors.success),
+                          );
                         }
                       },
                       style: ElevatedButton.styleFrom(
