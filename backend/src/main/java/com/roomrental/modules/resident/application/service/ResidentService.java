@@ -83,10 +83,10 @@ public class ResidentService {
                 return result;
             }
             // If ACTIVE, throw conflict
-            throw new BaseException(HttpStatus.CONFLICT, "PHONE_EXISTS", "Phone already registered");
+            throw new BaseException(HttpStatus.CONFLICT, "PHONE_EXISTS", "Số điện thoại đã được đăng ký");
         }
         if (profileRepository.existsByIdCardNumberAndTenantId(command.idCardNumber(), tenantId)) {
-            throw BaseException.conflict("ID card number already exists");
+            throw BaseException.conflict("Số CCCD này đã có trong hồ sơ khác");
         }
 
         // Create user with role RESIDENT

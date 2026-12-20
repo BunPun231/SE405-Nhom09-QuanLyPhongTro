@@ -30,6 +30,7 @@ public record ContractDetailResult(
         LocalDateTime updatedAt,
         List<String> residentUserIds,
         List<ContractServiceItemResult> serviceItems,
-        int appendicesCount
+        int appendicesCount,
+        String roomNumber
 ) {
 }
