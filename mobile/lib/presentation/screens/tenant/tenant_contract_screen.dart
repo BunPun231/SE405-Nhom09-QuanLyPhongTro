@@ -11,6 +11,7 @@ class TenantContractScreen extends StatefulWidget {
 
 class _TenantContractScreenState extends State<TenantContractScreen> {
   List<ContractResult> _contracts = [];
+  Map<int, String> _roomLabels = {}; // id hợp đồng -> tên phòng
   bool _isLoading = true;
 
   @override
@@ -23,9 +24,11 @@ class _TenantContractScreenState extends State<TenantContractScreen> {
     setState(() => _isLoading = true);
     try {
       final res = await ContractService.listMine();
+      final labels = await Future.wait(res.map((c) => ContractService.roomLabelOf(c.id)));
       if (mounted) {
         setState(() {
           _contracts = res;
+          _roomLabels = {for (var i = 0; i < res.length; i++) res[i].id: labels[i]};
           _isLoading = false;
         });
       }
@@ -74,10 +77,20 @@ class _TenantContractScreenState extends State<TenantContractScreen> {
                                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                 children: [
                                   Expanded(
-                                    child: Text(
-                                      'Hợp Đồng Thuê #${c.contractCode ?? c.id}',
-                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-                                      overflow: TextOverflow.ellipsis,
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          _roomLabels[c.id] ?? ContractService.roomLabel(null),
+                                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                        Text(
+                                          'Mã HĐ: ${c.contractCode ?? '#${c.id}'}',
+                                          style: const TextStyle(fontSize: 12, color: AppColors.textSecondaryLight),
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ],
                                     ),
                                   ),
                                   const SizedBox(width: 8),
@@ -91,7 +104,6 @@ class _TenantContractScreenState extends State<TenantContractScreen> {
                               const SizedBox(height: 12),
                               const Divider(),
                               const SizedBox(height: 8),
-                              _buildInfoRow('Phòng thuê', 'Phòng #${c.roomId}'),
                               _buildInfoRow('Tiền đặt cọc', '${depositStr}đ'),
                               _buildInfoRow('Tiền nhà hàng tháng', '${rentStr}đ'),
                               _buildInfoRow('Ngày bắt đầu', c.startDate),
