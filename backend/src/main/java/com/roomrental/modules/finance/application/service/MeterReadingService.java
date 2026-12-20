@@ -278,7 +278,7 @@ public class MeterReadingService {
 
     private LocalDate normalizeBillingMonth(LocalDate billingMonth) {
         if (billingMonth == null) {
-            throw BaseException.badRequest("billingMonth: required");
+            throw BaseException.badRequest("Vui lòng chọn tháng ghi chỉ số");
         }
         return billingMonth.withDayOfMonth(1);
     }
