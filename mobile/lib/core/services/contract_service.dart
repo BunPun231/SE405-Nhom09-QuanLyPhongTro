@@ -130,6 +130,7 @@ class ContractDetailResult {
   final String? createdAt;
   final List<String> residentUserIds;
   final int appendicesCount;
+  final String? roomNumber;
 
   ContractDetailResult({
     required this.id,
@@ -151,6 +152,7 @@ class ContractDetailResult {
     this.createdAt,
     required this.residentUserIds,
     this.appendicesCount = 0,
+    this.roomNumber,
   });
 
   factory ContractDetailResult.fromJson(Map<String, dynamic> json) {
@@ -174,6 +176,7 @@ class ContractDetailResult {
       createdAt: json['createdAt'],
       residentUserIds: (json['residentUserIds'] as List<dynamic>? ?? []).map((e) => e.toString()).toList(),
       appendicesCount: json['appendicesCount'] ?? 0,
+      roomNumber: json['roomNumber'],
     );
   }
 }
@@ -258,6 +261,22 @@ class ContractService {
   static Future<ContractDetailResult> getDetail(int id) async {
     final data = await ApiClient.get('/api/contracts/$id/detail');
     return ContractDetailResult.fromJson(data as Map<String, dynamic>);
+  }
+
+  /// Tên phòng của hợp đồng để hiển thị cho khách thuê, ví dụ "Phòng P.101".
+  /// Không lấy được số phòng thì trả "Phòng của bạn", không bao giờ hiện ID phòng.
+  static Future<String> roomLabelOf(int contractId) async {
+    try {
+      return roomLabel((await getDetail(contractId)).roomNumber);
+    } catch (_) {
+      return roomLabel(null);
+    }
+  }
+
+  static String roomLabel(String? roomNumber) {
+    final number = roomNumber?.trim() ?? '';
+    if (number.isEmpty) return 'Phòng của bạn';
+    return RegExp(r'^[Pp]').hasMatch(number) ? 'Phòng $number' : 'Phòng P.$number';
   }
 
   /// Create contract — POST /api/contracts

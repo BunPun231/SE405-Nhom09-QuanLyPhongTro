@@ -4,16 +4,16 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 
 public record ResidentCreateRequest(
-        @NotBlank(message = "Phone is required")
-        @Pattern(regexp = "^(84|0)(3|5|7|8|9)[0-9]{8}$", message = "Invalid phone format")
+        @NotBlank(message = "Vui lòng nhập số điện thoại")
+        @Pattern(regexp = "^(84|0)(3|5|7|8|9)[0-9]{8}$", message = "Số điện thoại không đúng định dạng")
         String phone,
 
         String email,
 
-        @NotBlank(message = "Full name is required")
+        @NotBlank(message = "Vui lòng nhập họ tên")
         String fullName,
 
-        @NotBlank(message = "ID card number is required")
+        @NotBlank(message = "Vui lòng nhập số CCCD")
         String idCardNumber,
 
         String idCardFrontUrl,

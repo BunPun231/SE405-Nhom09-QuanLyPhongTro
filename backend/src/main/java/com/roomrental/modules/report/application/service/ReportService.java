@@ -291,6 +291,6 @@ public class ReportService {
 
     private MotelEntity validateMotelOwnership(UUID tenantId, Long motelId) {
         return motelRepository.findByIdAndTenantId(motelId, tenantId)
-                .orElseThrow(() -> BaseException.forbidden("Access denied to motel " + motelId));
+                .orElseThrow(() -> BaseException.forbidden("Bạn không có quyền xem khu trọ này"));
     }
 }

@@ -29,7 +29,7 @@ class _TenantUtilityReadingScreenState extends State<TenantUtilityReadingScreen>
   ContractResult? _contract;
   int? _roomId;
   int? _motelId;
-  String? _roomNumber;
+  String _roomLabel = ContractService.roomLabel(null);
   List<ServiceResult> _services = [];
   List<MeterReadingResult> _readings = [];
   bool _isLoading = true;
@@ -65,10 +65,10 @@ class _TenantUtilityReadingScreenState extends State<TenantUtilityReadingScreen>
       final activeContract = contracts.first;
       _contract = activeContract;
       _roomId = activeContract.roomId;
-      _roomNumber = '${activeContract.roomId}';
 
       final detail = await ContractService.getDetail(activeContract.id);
       _motelId = detail.motelId;
+      _roomLabel = ContractService.roomLabel(detail.roomNumber);
 
       if (_motelId == null || _roomId == null) {
         if (mounted) {
@@ -204,7 +204,7 @@ class _TenantUtilityReadingScreenState extends State<TenantUtilityReadingScreen>
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Tự báo chỉ số - Phòng ${_roomNumber ?? ''}',
+                          'Tự báo chỉ số - $_roomLabel',
                           style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                         ),
                         Text(
@@ -440,7 +440,7 @@ class _TenantUtilityReadingScreenState extends State<TenantUtilityReadingScreen>
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Phòng ${_roomNumber != null ? 'P$_roomNumber' : 'thuê'}',
+                      _roomLabel,
                       style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
                     ),
                     Text(
