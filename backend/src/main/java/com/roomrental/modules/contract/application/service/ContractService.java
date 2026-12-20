@@ -271,6 +271,7 @@ public class ContractService {
         UUID tenantId = requireTenantId();
         Contract contract = contractRepository.findByIdAndTenantId(id, tenantId)
                 .orElseThrow(() -> BaseException.notFound("Contract", id));
+        assertCanView(contract);
         return toResult(contract);
     }
 
@@ -279,6 +280,7 @@ public class ContractService {
         UUID tenantId = requireTenantId();
         Contract contract = contractRepository.findByIdAndTenantId(id, tenantId)
                 .orElseThrow(() -> BaseException.notFound("Contract", id));
+        assertCanView(contract);
 
         com.roomrental.modules.room.domain.model.Room room = roomRepository.findById(contract.getRoomId()).orElse(null);
         Long motelId = room != null ? room.getMotelId() : null;
@@ -324,8 +326,9 @@ public class ContractService {
     public Page<ContractAppendixResult> getAppendicesByContract(Long contractId, Pageable pageable) {
         UUID tenantId = requireTenantId();
         // Verify contract exists and belongs to tenant
-        contractRepository.findByIdAndTenantId(contractId, tenantId)
+        Contract contract = contractRepository.findByIdAndTenantId(contractId, tenantId)
                 .orElseThrow(() -> BaseException.notFound("Contract", contractId));
+        assertCanView(contract);
 
         return contractAppendixRepository.findByContractId(contractId, pageable)
                 .map(this::toAppendixResult);
@@ -338,8 +341,9 @@ public class ContractService {
 
         // Verify the parent contract belongs to the current tenant
         UUID tenantId = requireTenantId();
-        contractRepository.findByIdAndTenantId(appendix.getContractId(), tenantId)
+        Contract contract = contractRepository.findByIdAndTenantId(appendix.getContractId(), tenantId)
                 .orElseThrow(() -> BaseException.notFound("Contract", appendix.getContractId()));
+        assertCanView(contract);
 
         return toAppendixResult(appendix);
     }
@@ -375,6 +379,9 @@ public class ContractService {
     public List<ContractResult> listByResident(String residentUserId) {
         UUID tenantId = requireTenantId();
         UUID residentId = UUID.fromString(residentUserId);
+        if (isCurrentUserResident() && !residentId.equals(SecurityUtils.getCurrentUserId())) {
+            throw BaseException.forbidden("Bạn chỉ được xem hợp đồng của mình");
+        }
         return contractRepository.findByResidentUserId(tenantId, residentId).stream()
                 .map(this::toResult)
                 .toList();
@@ -561,6 +568,29 @@ public class ContractService {
     // Helper methods
     private UUID requireTenantId() {
         return SecurityUtils.requireTenantId();
+    }
+
+    private boolean isCurrentUserResident() {
+        return "RESIDENT".equalsIgnoreCase(SecurityUtils.getCurrentRole());
+    }
+
+    /**
+     * Khách thuê chỉ được xem hợp đồng mình đứng tên hoặc ở cùng.
+     * Không lọc isActive để khớp với danh sách trả về từ listByResident.
+     */
+    private void assertCanView(Contract contract) {
+        if (!isCurrentUserResident()) {
+            return;
+        }
+        UUID currentUserId = SecurityUtils.getCurrentUserId();
+        if (currentUserId.equals(contract.getPrimaryResidentUserId())) {
+            return;
+        }
+        boolean isMember = contractResidentRepository.findByContractId(contract.getId()).stream()
+                .anyMatch(r -> currentUserId.equals(r.getResidentUserId()));
+        if (!isMember) {
+            throw BaseException.forbidden("Bạn không có quyền xem hợp đồng này");
+        }
     }
 
     private ContractAdjustmentType parseAdjustmentType(String type) {
