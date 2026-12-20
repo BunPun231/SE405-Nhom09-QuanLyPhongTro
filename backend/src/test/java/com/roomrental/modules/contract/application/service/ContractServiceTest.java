@@ -5,6 +5,8 @@ import com.roomrental.common.util.TenantContext;
 import com.roomrental.modules.contract.application.dto.ContractCreateCommand;
 import com.roomrental.modules.contract.application.dto.ContractResult;
 import com.roomrental.modules.contract.domain.model.Contract;
+import com.roomrental.modules.contract.domain.model.ContractAppendix;
+import com.roomrental.modules.contract.domain.model.ContractResident;
 import com.roomrental.modules.contract.domain.repository.ContractAppendixRepository;
 import com.roomrental.modules.contract.domain.repository.ContractResidentRepository;
 import com.roomrental.modules.contract.domain.repository.ContractRepository;
@@ -16,15 +18,21 @@ import com.roomrental.modules.room.domain.model.Room;
 import com.roomrental.modules.room.domain.model.RoomStatus;
 import com.roomrental.modules.room.domain.repository.RoomRepository;
 import com.roomrental.modules.service.domain.repository.RentalServiceRepository;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -219,6 +227,135 @@ class ContractServiceTest {
                 .isInstanceOf(BaseException.class);
     }
 
+    @Nested
+    @DisplayName("Quyền xem hợp đồng của khách thuê")
+    class ResidentAccess {
+
+        private static final Long CONTRACT_ID = 1L;
+        private static final Long APPENDIX_ID = 5L;
+        private static final Pageable PAGE = PageRequest.of(0, 20);
+
+        private Contract contract;
+
+        @BeforeEach
+        void setUpContract() {
+            contract = baseContract(CONTRACT_ID, Contract.ContractStatus.ACTIVE);
+        }
+
+        @Test
+        @DisplayName("Khách đứng tên xem được hợp đồng và phụ lục")
+        void primaryResident_canView() {
+            givenContractWithAppendix();
+            loginAs(contract.getPrimaryResidentUserId(), "RESIDENT");
+
+            assertAllViewsAllowed();
+        }
+
+        @Test
+        @DisplayName("Khách ở cùng xem được hợp đồng và phụ lục")
+        void coResident_canView() {
+            UUID coResidentId = UUID.randomUUID();
+            givenContractWithAppendix();
+            when(contractResidentRepository.findByContractId(CONTRACT_ID))
+                    .thenReturn(List.of(new ContractResident(CONTRACT_ID, coResidentId, true)));
+            loginAs(coResidentId, "RESIDENT");
+
+            assertAllViewsAllowed();
+        }
+
+        @Test
+        @DisplayName("Khách khác cùng chủ trọ bị chặn ở mọi API xem hợp đồng")
+        void otherResident_isForbidden() {
+            when(contractRepository.findByIdAndTenantId(CONTRACT_ID, tenantId)).thenReturn(Optional.of(contract));
+            when(contractAppendixRepository.findById(APPENDIX_ID)).thenReturn(Optional.of(appendix()));
+            when(contractResidentRepository.findByContractId(CONTRACT_ID))
+                    .thenReturn(List.of(new ContractResident(CONTRACT_ID, UUID.randomUUID(), true)));
+            loginAs(UUID.randomUUID(), "RESIDENT");
+
+            String message = "Bạn không có quyền xem hợp đồng này";
+            assertForbidden(() -> contractService.getById(CONTRACT_ID), message);
+            assertForbidden(() -> contractService.getDetail(CONTRACT_ID), message);
+            assertForbidden(() -> contractService.getAppendicesByContract(CONTRACT_ID, PAGE), message);
+            assertForbidden(() -> contractService.getAppendixDetail(APPENDIX_ID), message);
+            verify(contractAppendixRepository, never()).findByContractId(CONTRACT_ID, PAGE);
+        }
+
+        @Test
+        @DisplayName("Quản lý và admin vẫn xem được hợp đồng của mọi khách")
+        void managerAndAdmin_canView() {
+            givenContractWithAppendix();
+
+            loginAs(userId, "MANAGER");
+            assertAllViewsAllowed();
+
+            loginAs(userId, "ADMIN");
+            assertAllViewsAllowed();
+        }
+
+        @Test
+        @DisplayName("Khách lấy được danh sách hợp đồng của chính mình")
+        void listByResident_self() {
+            UUID residentId = contract.getPrimaryResidentUserId();
+            when(contractRepository.findByResidentUserId(tenantId, residentId)).thenReturn(List.of(contract));
+            loginAs(residentId, "RESIDENT");
+
+            assertThat(contractService.listByResident(residentId.toString()))
+                    .extracting(ContractResult::id).containsExactly(CONTRACT_ID);
+        }
+
+        @Test
+        @DisplayName("Khách không lấy được danh sách hợp đồng của người khác")
+        void listByResident_other_isForbidden() {
+            loginAs(UUID.randomUUID(), "RESIDENT");
+
+            assertForbidden(() -> contractService.listByResident(contract.getPrimaryResidentUserId().toString()),
+                    "Bạn chỉ được xem hợp đồng của mình");
+            verifyNoInteractions(contractRepository);
+        }
+
+        @Test
+        @DisplayName("Quản lý lấy được danh sách hợp đồng của khách bất kỳ")
+        void listByResident_manager() {
+            UUID residentId = contract.getPrimaryResidentUserId();
+            when(contractRepository.findByResidentUserId(tenantId, residentId)).thenReturn(List.of(contract));
+
+            assertThat(contractService.listByResident(residentId.toString()))
+                    .extracting(ContractResult::id).containsExactly(CONTRACT_ID);
+        }
+
+        private void givenContractWithAppendix() {
+            when(contractRepository.findByIdAndTenantId(CONTRACT_ID, tenantId)).thenReturn(Optional.of(contract));
+            when(contractAppendixRepository.findById(APPENDIX_ID)).thenReturn(Optional.of(appendix()));
+            when(contractAppendixRepository.findByContractId(CONTRACT_ID, PAGE)).thenReturn(Page.empty(PAGE));
+        }
+
+        private ContractAppendix appendix() {
+            ContractAppendix appendix = new ContractAppendix();
+            appendix.setId(APPENDIX_ID);
+            appendix.setContractId(CONTRACT_ID);
+            return appendix;
+        }
+
+        private void assertAllViewsAllowed() {
+            assertThat(contractService.getById(CONTRACT_ID).id()).isEqualTo(CONTRACT_ID);
+            assertThat(contractService.getDetail(CONTRACT_ID).id()).isEqualTo(CONTRACT_ID);
+            assertThat(contractService.getAppendicesByContract(CONTRACT_ID, PAGE)).isEmpty();
+            assertThat(contractService.getAppendixDetail(APPENDIX_ID).id()).isEqualTo(APPENDIX_ID);
+        }
+
+        private void assertForbidden(ThrowingCallable call, String message) {
+            assertThatThrownBy(call)
+                    .isInstanceOfSatisfying(BaseException.class,
+                            e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.FORBIDDEN))
+                    .hasMessage(message);
+        }
+    }
+
+    private void loginAs(UUID id, String role) {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(id.toString(), null,
+                        List.of(new SimpleGrantedAuthority("ROLE_" + role))));
+    }
 
     private Contract baseContract(Long id, Contract.ContractStatus status) {
         Contract c = new Contract();
