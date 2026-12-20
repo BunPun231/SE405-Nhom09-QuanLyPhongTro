@@ -282,6 +282,7 @@ public class ContractService {
 
         com.roomrental.modules.room.domain.model.Room room = roomRepository.findById(contract.getRoomId()).orElse(null);
         Long motelId = room != null ? room.getMotelId() : null;
+        String roomNumber = room != null ? room.getRoomNumber() : null;
 
         List<String> residentIds = contractResidentRepository.findByContractId(id).stream()
                 .map(r -> r.getResidentUserId().toString())
@@ -312,7 +313,8 @@ public class ContractService {
                 contract.getUpdatedAt(),
                 residentIds,
                 serviceItems,
-                (int) appendicesCount
+                (int) appendicesCount,
+                roomNumber
         );
     }
 
