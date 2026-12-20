@@ -23,6 +23,14 @@ const STATUS_BADGE: Record<string, React.ReactNode> = {
   REJECTED: <Badge variant="danger">Từ chối</Badge>,
 };
 
+const METERED_CHARGE_TYPES = ["METERED", "TIERED", "PER_QUANTITY", "PER_INDEX"];
+const IDLE_ROOM_STATUSES: string[] = ["EMPTY", "AVAILABLE", "OUT_OF_BUSINESS"];
+
+/** Dịch vụ tính tiền theo chỉ số (điện, nước...) — cần ghi chỉ số hằng tháng. */
+function isMeteredService(s: ServiceResult): boolean {
+  return METERED_CHARGE_TYPES.includes(s.chargeType);
+}
+
 interface ServiceInput {
   newReading: string;
   readingImageUrl: string;
@@ -545,6 +553,9 @@ export function MeterReadingPage() {
   const [rooms, setRooms] = useState<RoomResult[]>([]);
   const [services, setServices] = useState<ServiceResult[]>([]);
   const [readings, setReadings] = useState<MeterReadingResult[]>([]);
+  // Dịch vụ tính theo chỉ số mà từng phòng đã đăng ký (roomId → serviceId).
+  // Phòng không có trong map: chưa tải được danh sách, tạm hiện mọi dịch vụ.
+  const [roomServiceIds, setRoomServiceIds] = useState<Record<number, Set<number>>>({});
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -587,14 +598,29 @@ export function MeterReadingPage() {
           serviceService.list(selectedMotelId),
           meterReadingService.list(undefined, undefined, 0, 1000)
         ]);
+        // Chỉ hiện ô ghi điện/nước cho dịch vụ phòng đã đăng ký: tải dịch vụ của các phòng
+        // cần chốt số (phòng đang ở, hoặc đã có chỉ số).
+        const roomsWithReadings = new Set(readingsRes.content.map((r) => r.roomId));
+        const targets = roomsRes.content.filter(
+          (r) => !IDLE_ROOM_STATUSES.includes(r.status) || roomsWithReadings.has(r.id)
+        );
+        const registered: Record<number, Set<number>> = {};
+        for (let i = 0; i < targets.length; i += 8) {
+          await Promise.all(
+            targets.slice(i, i + 8).map(async (room) => {
+              try {
+                const list = await serviceService.listByRoom(selectedMotelId, room.hashid || room.id);
+                registered[room.id] = new Set(list.filter((s) => isMeteredService(s)).map((s) => s.id));
+              } catch {
+                // Không tải được: bỏ trống để bảng tạm hiện mọi dịch vụ của phòng này.
+              }
+            })
+          );
+        }
         setRooms(roomsRes.content);
-        setServices(servicesRes.filter(s =>
-          s.chargeType === "METERED" ||
-          s.chargeType === "TIERED" ||
-          s.chargeType === "PER_QUANTITY" ||
-          s.chargeType === "PER_INDEX"
-        ));
+        setServices(servicesRes.filter(isMeteredService));
         setReadings(readingsRes.content);
+        setRoomServiceIds(registered);
       } else {
         // Tenant view
         // 1. Fetch user's contracts
@@ -656,8 +682,19 @@ export function MeterReadingPage() {
     for (const room of rooms) {
       if (room.status === "EMPTY" || room.status === "AVAILABLE" || room.status === "OUT_OF_BUSINESS") continue;
 
+      // Chỉ dịch vụ phòng đã đăng ký (giữ dịch vụ đã có chỉ số kỳ này);
+      // phòng không đăng ký dịch vụ tính theo chỉ số nào thì không hiện.
+      const registered = roomServiceIds[room.id];
+      const servicesOfRoom = registered
+        ? services.filter((s) =>
+            registered.has(s.id) ||
+            readings.some((r) => r.roomId === room.id && r.serviceId === s.id && r.billingMonth === targetMonth)
+          )
+        : services;
+      if (servicesOfRoom.length === 0) continue;
+
       const roomServices = [];
-      for (const service of services) {
+      for (const service of servicesOfRoom) {
         const currentReading = readings.find(r =>
           r.roomId === room.id &&
           r.serviceId === service.id &&
@@ -691,7 +728,7 @@ export function MeterReadingPage() {
       });
     }
     return data;
-  }, [rooms, services, readings, billingMonth]);
+  }, [rooms, services, readings, billingMonth, roomServiceIds]);
 
   const pendingReadings = useMemo(() => {
     const list: TinderPendingItem[] = [];
