@@ -94,7 +94,7 @@ public class MeterReadingController {
             try {
                 decoded = Long.parseLong(roomId);
             } catch (NumberFormatException e) {
-                throw BaseException.badRequest("roomId: invalid");
+                throw BaseException.badRequest("Phòng không hợp lệ");
             }
         }
         return ResponseEntity.ok(service.getHistory(decoded));
@@ -111,7 +111,7 @@ public class MeterReadingController {
             try {
                 decoded = Long.parseLong(roomId);
             } catch (NumberFormatException e) {
-                throw BaseException.badRequest("roomId: invalid");
+                throw BaseException.badRequest("Phòng không hợp lệ");
             }
         }
         return ResponseEntity.ok(service.getConsumptionTrend(decoded, months));
