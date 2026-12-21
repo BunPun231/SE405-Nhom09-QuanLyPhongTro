@@ -331,7 +331,7 @@ class MeterReadingService {
 
   /// Bulk approve — POST /api/v1/meter-readings/bulk-approve
   static Future<void> bulkApprove(List<int> ids) async {
-    await ApiClient.post('/api/v1/meter-readings/bulk-approve', body: {'ids': ids});
+    await ApiClient.post('/api/v1/meter-readings/bulk-approve', body: ids);
   }
 }
 
