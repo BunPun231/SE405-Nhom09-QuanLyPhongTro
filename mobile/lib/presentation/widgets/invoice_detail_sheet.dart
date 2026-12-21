@@ -1,7 +1,7 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/models/invoice_breakdown.dart';
 import '../../../core/services/invoice_service.dart';
 import 'viet_qr_payment_sheet.dart';
 
@@ -30,99 +30,22 @@ String _fmtDate(String? raw) {
   }
 }
 
-const Map<String, String> _chargeTypeLabels = {
-  'FIXED': 'Cố định',
-  'PER_PERSON': 'Theo người',
-  'PER_INDEX': 'Theo chỉ số',
-  'PER_QUANTITY': 'Theo số lượng',
-  'METERED': 'Theo chỉ số',
-  'TIERED': 'Lũy tiến bậc thang',
-};
-
-String _getChargeLabel(String chargeType, String serviceName) {
-  if (chargeType.isNotEmpty && _chargeTypeLabels.containsKey(chargeType)) {
-    return _chargeTypeLabels[chargeType]!;
-  }
-  final lower = serviceName.toLowerCase();
-  if (lower.contains('phòng')) return 'Cố định (Tiền phòng)';
-  if (lower.contains('điện')) return 'Theo chỉ số (Điện)';
-  if (lower.contains('nước')) return 'Theo chỉ số (Nước)';
-  if (lower.contains('người')) return 'Theo người';
-  return 'Cố định';
-}
-
-class _FeeItem {
-  final String serviceName;
-  final String chargeType;
-  final double? oldReading;
-  final double? newReading;
-  final double? consumption;
-  final double unitPrice;
-  final double totalCost;
-
-  _FeeItem({
-    required this.serviceName,
-    required this.chargeType,
-    this.oldReading,
-    this.newReading,
-    this.consumption,
-    required this.unitPrice,
-    required this.totalCost,
-  });
-}
-
-double _calculateItemCost(Map<String, dynamic> item) {
-  final basePrice = (item['basePrice'] as num?)?.toDouble() ?? 0;
-  final chargeType = item['chargeType']?.toString() ?? '';
-  if (chargeType == 'FIXED') return basePrice;
-  if (chargeType == 'PER_PERSON') {
-    final residents = (item['activeResidents'] as num?)?.toDouble() ?? 1;
-    return basePrice * residents;
-  }
-  if (chargeType == 'PER_QUANTITY') {
-    final qty = (item['quantity'] as num?)?.toDouble() ?? 1;
-    return basePrice * qty;
-  }
-  if (chargeType == 'PER_INDEX' || chargeType == 'METERED') {
-    final oldR = (item['oldReading'] as num?)?.toDouble() ?? 0;
-    final newR = (item['newReading'] as num?)?.toDouble() ?? 0;
-    final consumption = (newR - oldR).clamp(0, double.infinity).toDouble();
-    final tiers = item['pricingTiers'] as List?;
-    if (tiers != null && tiers.isNotEmpty) {
-      double remaining = consumption;
-      double totalCost = 0;
-      for (final t in tiers) {
-        if (remaining <= 0) break;
-        if (t is Map<String, dynamic>) {
-          final start = (t['tierStart'] as num?)?.toDouble() ?? 0;
-          final end = (t['tierEnd'] as num?)?.toDouble();
-          final price = (t['pricePerUnit'] as num?)?.toDouble() ?? 0;
-          final double capacity = end != null ? (end - start) : remaining;
-          final inTier = remaining < capacity ? remaining : capacity;
-          if (inTier > 0) {
-            totalCost += inTier * price;
-            remaining -= inTier;
-          }
-        }
-      }
-      return totalCost;
-    } else {
-      return consumption * basePrice;
-    }
-  }
-  return 0;
-}
-
 class InvoiceDetailSheet extends StatefulWidget {
   final int invoiceId;
   final InvoiceResult? initialInvoice;
   final VoidCallback? onPaymentSuccess;
+
+  /// Thao tác của quản lý; để trống ở màn hình khách thuê.
+  final ValueChanged<InvoiceResult>? onCollect;
+  final ValueChanged<InvoiceResult>? onCancel;
 
   const InvoiceDetailSheet({
     super.key,
     required this.invoiceId,
     this.initialInvoice,
     this.onPaymentSuccess,
+    this.onCollect,
+    this.onCancel,
   });
 
   static void show(
@@ -130,6 +53,8 @@ class InvoiceDetailSheet extends StatefulWidget {
     required int invoiceId,
     InvoiceResult? initialInvoice,
     VoidCallback? onPaymentSuccess,
+    ValueChanged<InvoiceResult>? onCollect,
+    ValueChanged<InvoiceResult>? onCancel,
   }) {
     showModalBottomSheet(
       context: context,
@@ -139,6 +64,8 @@ class InvoiceDetailSheet extends StatefulWidget {
         invoiceId: invoiceId,
         initialInvoice: initialInvoice,
         onPaymentSuccess: onPaymentSuccess,
+        onCollect: onCollect,
+        onCancel: onCancel,
       ),
     );
   }
@@ -160,9 +87,10 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
   }
 
   Future<void> _fetchDetail() async {
-    if (_invoice == null) {
-      setState(() => _isLoading = true);
-    }
+    setState(() {
+      _isLoading = true;
+      _error = null;
+    });
     try {
       final res = await InvoiceService.get(widget.invoiceId);
       if (mounted) {
@@ -182,105 +110,7 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
     }
   }
 
-  List<_FeeItem> _extractFeeItems(InvoiceResult inv, Map<String, dynamic>? snapshot) {
-    final List<dynamic>? snapItems = snapshot?['items'] as List<dynamic>?;
-
-    if (inv.details.isNotEmpty) {
-      return inv.details.map((d) {
-        Map<String, dynamic>? match;
-        if (snapItems != null) {
-          for (final item in snapItems) {
-            if (item is Map<String, dynamic>) {
-              final sId = item['serviceId'];
-              final sName = (item['serviceName'] ?? '').toString().toLowerCase();
-              if ((d.serviceId != 0 && sId == d.serviceId) ||
-                  (d.serviceName.isNotEmpty && sName == d.serviceName.toLowerCase()) ||
-                  (d.serviceName.isEmpty && sName.isNotEmpty)) {
-                match = item;
-                break;
-              }
-            }
-          }
-        }
-
-        final name = d.serviceName.isNotEmpty
-            ? d.serviceName
-            : (match?['serviceName']?.toString() ?? 'Dịch vụ');
-
-        final isMeter = name.toLowerCase().contains('điện') || name.toLowerCase().contains('nước');
-        final cType = match?['chargeType']?.toString() ??
-            (d.chargeType.isNotEmpty ? d.chargeType : (isMeter ? 'PER_INDEX' : 'FIXED'));
-
-        final oldR = d.oldReading ?? (match?['oldReading'] as num?)?.toDouble();
-        final newR = d.newReading ?? (match?['newReading'] as num?)?.toDouble();
-
-        double? cons = d.consumption;
-        if (cons == null && newR != null && oldR != null) {
-          cons = (newR - oldR).clamp(0, double.infinity).toDouble();
-        }
-        cons ??= (match?['quantity'] as num?)?.toDouble() ??
-            (match?['activeResidents'] as num?)?.toDouble();
-
-        final uPrice = d.unitPrice > 0 ? d.unitPrice : ((match?['basePrice'] as num?)?.toDouble() ?? 0);
-        double total = d.totalCost > 0 ? d.totalCost : (match != null ? _calculateItemCost(match) : 0);
-        if (total == 0 && uPrice > 0) {
-          if (cType == 'FIXED') {
-            total = uPrice;
-          } else if (cons != null && cons > 0) {
-            total = cons * uPrice;
-          }
-        }
-
-        return _FeeItem(
-          serviceName: name,
-          chargeType: cType,
-          oldReading: oldR,
-          newReading: newR,
-          consumption: cons,
-          unitPrice: uPrice,
-          totalCost: total,
-        );
-      }).toList();
-    }
-
-    // Fallback if details is empty: construct from snapshot items
-    if (snapItems != null && snapItems.isNotEmpty) {
-      return snapItems.whereType<Map<String, dynamic>>().map((item) {
-        final name = item['serviceName']?.toString() ?? 'Dịch vụ';
-        final isMeter = name.toLowerCase().contains('điện') || name.toLowerCase().contains('nước');
-        final cType = item['chargeType']?.toString() ?? (isMeter ? 'PER_INDEX' : 'FIXED');
-        final oldR = (item['oldReading'] as num?)?.toDouble();
-        final newR = (item['newReading'] as num?)?.toDouble();
-        double? cons;
-        if (cType == 'PER_INDEX' || cType == 'METERED') {
-          if (newR != null && oldR != null) {
-            cons = (newR - oldR).clamp(0, double.infinity).toDouble();
-          }
-        } else if (cType == 'PER_PERSON') {
-          cons = (item['activeResidents'] as num?)?.toDouble();
-        } else {
-          cons = (item['quantity'] as num?)?.toDouble();
-        }
-
-        final uPrice = (item['basePrice'] as num?)?.toDouble() ?? 0;
-        final total = _calculateItemCost(item);
-
-        return _FeeItem(
-          serviceName: name,
-          chargeType: cType,
-          oldReading: oldR,
-          newReading: newR,
-          consumption: cons,
-          unitPrice: uPrice,
-          totalCost: total,
-        );
-      }).toList();
-    }
-
-    return [];
-  }
-
-  void _copySummary(List<_FeeItem> feeItems) {
+  void _copySummary(List<InvoiceFeeLine> feeItems) {
     if (_invoice == null) return;
     final inv = _invoice!;
     final sb = StringBuffer();
@@ -288,15 +118,16 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
     sb.writeln('Phòng: ${inv.roomNumber != null ? 'P.${inv.roomNumber}' : 'P.${inv.roomId}'}');
     sb.writeln('Kỳ thanh toán: ${_fmtMonth(inv.billingMonth)}');
     sb.writeln('Hạn nộp: ${_fmtDate(inv.dueDate)}');
-    sb.writeln('Trạng thái: ${inv.status == 'PAID' ? 'Đã thanh toán' : inv.status == 'PARTIAL' ? 'Một phần' : 'Chưa thanh toán'}');
+    sb.writeln('Trạng thái: ${_isVoid(inv) ? 'Đã hủy' : inv.status == 'PAID' ? 'Đã thanh toán' : inv.status == 'PARTIAL' ? 'Một phần' : 'Chưa thanh toán'}');
     sb.writeln('---------------------------');
     for (final d in feeItems) {
-      sb.writeln('• ${d.serviceName}: ${_fmt(d.totalCost)}đ');
+      sb.writeln('• ${d.name}: ${_fmt(d.amount)}đ');
     }
     sb.writeln('---------------------------');
     sb.writeln('Tổng cộng: ${_fmt(inv.totalAmount)}đ');
+    if (inv.balanceDeduction > 0) sb.writeln('${inv.deductionLabel}: -${_fmt(inv.balanceDeduction)}đ');
     sb.writeln('Đã thu: ${_fmt(inv.paidAmount)}đ');
-    sb.writeln('Còn nợ: ${_fmt(inv.totalAmount - inv.paidAmount)}đ');
+    if (!_isVoid(inv)) sb.writeln('${_remainingLabel(inv)}: ${_fmt(inv.remainingAmount.abs())}đ');
 
     Clipboard.setData(ClipboardData(text: sb.toString()));
     ScaffoldMessenger.of(context).showSnackBar(
@@ -311,6 +142,7 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
   @override
   Widget build(BuildContext context) {
     return Container(
+      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.92),
       decoration: const BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
@@ -408,20 +240,19 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
     );
   }
 
+  static bool _isVoid(InvoiceResult inv) => inv.status == 'VOID' || inv.status == 'CANCELLED';
+
+  static String _remainingLabel(InvoiceResult inv) {
+    if (inv.remainingAmount > 0) return inv.isSettlement ? 'Số tiền khách cần đóng' : 'Còn lại cần thanh toán';
+    if (inv.remainingAmount < 0) return 'Số tiền hoàn lại khách';
+    return 'Đã thanh toán đủ';
+  }
+
   Widget _buildInvoiceContent(InvoiceResult inv) {
-    final isPaid = inv.status == 'PAID';
-    final isPending = inv.status == 'PENDING' || inv.status == 'PARTIAL';
-    final remainingDebt = inv.totalAmount - inv.paidAmount;
-
-    // Parse snapshot items if available
-    Map<String, dynamic>? snapshot;
-    if (inv.calculationSnapshot != null && inv.calculationSnapshot!.isNotEmpty) {
-      try {
-        snapshot = jsonDecode(inv.calculationSnapshot!) as Map<String, dynamic>;
-      } catch (_) {}
-    }
-
-    final feeItems = _extractFeeItems(inv, snapshot);
+    final isPending = inv.isUnpaid;
+    final isManager = widget.onCollect != null || widget.onCancel != null;
+    final breakdown = InvoiceBreakdown.of(inv);
+    final feeItems = breakdown.lines;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -450,7 +281,17 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
                       Text('Mã hóa đơn: #${inv.id}', style: const TextStyle(fontSize: 11, fontFamily: 'monospace', color: AppColors.textSecondaryLight)),
                     ],
                   ),
-                  _buildStatusBadge(inv.status),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      _buildStatusBadge(inv.status),
+                      const SizedBox(height: 6),
+                      Text(
+                        inv.isSettlement ? 'Hóa đơn tất toán' : 'Hóa đơn hàng tháng',
+                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.textSecondaryLight),
+                      ),
+                    ],
+                  ),
                 ],
               ),
               const Divider(height: 20, color: Color(0xFFE2E8F0)),
@@ -479,9 +320,15 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
             border: Border.all(color: const Color(0xFFE2E8F0)),
           ),
           child: feeItems.isEmpty
-              ? const Padding(
-                  padding: EdgeInsets.all(20),
-                  child: Center(child: Text('Không có chi tiết các khoản phí', style: TextStyle(fontSize: 12, color: AppColors.textSecondaryLight))),
+              ? Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Center(
+                    child: _isLoading
+                        ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
+                        : _error != null
+                            ? TextButton(onPressed: _fetchDetail, child: Text('Không tải được chi tiết: $_error\nNhấn để thử lại', textAlign: TextAlign.center))
+                            : const Text('Không có chi tiết các khoản phí', style: TextStyle(fontSize: 12, color: AppColors.textSecondaryLight)),
+                  ),
                 )
               : ListView.separated(
                   shrinkWrap: true,
@@ -512,26 +359,39 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 4),
                   child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(f.serviceName, style: const TextStyle(fontSize: 13, color: Color(0xFF334155), fontWeight: FontWeight.w500)),
-                      Text('${_fmt(f.totalCost)}đ', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1E293B), fontFamily: 'monospace')),
+                      Expanded(child: Text(f.name, style: const TextStyle(fontSize: 13, color: Color(0xFF334155), fontWeight: FontWeight.w500))),
+                      const SizedBox(width: 12),
+                      Text('${_fmt(f.amount)}đ', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1E293B), fontFamily: 'monospace')),
                     ],
                   ),
                 ),
               ],
               const Divider(height: 18, color: Color(0xFFE2E8F0)),
-              _summaryRow('Tổng cộng hóa đơn', '${_fmt(inv.totalAmount)}đ', bold: true, color: const Color(0xFFDC2626), size: 15),
+              _summaryRow('Tổng cộng hóa đơn', '${_fmt(inv.totalAmount)}đ', bold: true, size: 13),
+              if (inv.balanceDeduction > 0) ...[
+                const SizedBox(height: 6),
+                _summaryRow(inv.deductionLabel, '-${_fmt(inv.balanceDeduction)}đ', color: const Color(0xFF059669)),
+              ],
               const SizedBox(height: 6),
-              _summaryRow('Đã thanh toán', '${_fmt(inv.paidAmount)}đ', color: const Color(0xFF059669)),
-              const SizedBox(height: 6),
-              _summaryRow('Còn lại cần thanh toán', '${_fmt(remainingDebt)}đ', bold: true, color: isPaid ? const Color(0xFF059669) : AppColors.danger, size: 13),
-              if (inv.status == 'PARTIAL' && inv.totalAmount > 0) ...[
+              _summaryRow('Đã thanh toán', '${inv.paidAmount > 0 ? '-' : ''}${_fmt(inv.paidAmount)}đ', color: const Color(0xFF059669)),
+              if (!_isVoid(inv)) ...[
+                const Divider(height: 18, color: Color(0xFFE2E8F0)),
+                _summaryRow(
+                  _remainingLabel(inv),
+                  '${_fmt(inv.remainingAmount.abs())}đ',
+                  bold: true,
+                  color: inv.remainingAmount > 0 ? AppColors.danger : const Color(0xFF059669),
+                  size: 15,
+                ),
+              ],
+              if (inv.status == 'PARTIAL') ...[
                 const SizedBox(height: 12),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(4),
                   child: LinearProgressIndicator(
-                    value: (inv.paidAmount / inv.totalAmount).clamp(0, 1),
+                    value: inv.paidRatio,
                     minHeight: 6,
                     backgroundColor: const Color(0xFFF1F5F9),
                     valueColor: const AlwaysStoppedAnimation(Color(0xFF059669)),
@@ -539,7 +399,7 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Tiến độ: ${(inv.paidAmount / inv.totalAmount * 100).toStringAsFixed(1)}%',
+                  'Tiến độ: ${(inv.paidRatio * 100).toStringAsFixed(1)}%',
                   style: const TextStyle(fontSize: 10, color: AppColors.textSecondaryLight),
                 ),
               ],
@@ -548,7 +408,7 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
         ),
 
         // Section: System Automatic Formulas if snapshot exists
-        if (snapshot != null && snapshot['items'] is List && (snapshot['items'] as List).isNotEmpty) ...[
+        if (breakdown.formulas.isNotEmpty) ...[
           const SizedBox(height: 18),
           const Text(
             'CÔNG THỨC TÍNH CHI TIẾT (HỆ THỐNG TỰ ĐỘNG)',
@@ -556,6 +416,7 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
           ),
           const SizedBox(height: 10),
           Container(
+            width: double.infinity,
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
               color: const Color(0xFFF8FAFC),
@@ -565,8 +426,7 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                for (final item in (snapshot['items'] as List))
-                  _buildFormulaItem(item as Map<String, dynamic>),
+                for (final formula in breakdown.formulas) _buildFormulaItem(formula),
               ],
             ),
           ),
@@ -588,7 +448,7 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
                 );
               },
               icon: const Icon(Icons.qr_code_2_rounded, size: 20),
-              label: const Text('Thanh toán bằng VietQR ➜', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+              label: Text(isManager ? 'Mã QR thanh toán' : 'Thanh toán bằng VietQR ➜', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
               style: ElevatedButton.styleFrom(
                 backgroundColor: const Color(0xFF059669),
                 foregroundColor: Colors.white,
@@ -599,6 +459,26 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
             ),
           ),
           const SizedBox(height: 10),
+          if (widget.onCollect != null) ...[
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () {
+                  Navigator.pop(context);
+                  widget.onCollect!(inv);
+                },
+                icon: const Icon(Icons.credit_card_rounded, size: 20),
+                label: Text('Thu tiền ${_fmt(inv.debt)}đ', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF059669),
+                  side: const BorderSide(color: Color(0xFF059669)),
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
         ],
 
         Row(
@@ -629,6 +509,21 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
             ),
           ],
         ),
+        if (widget.onCancel != null && !_isVoid(inv)) ...[
+          const SizedBox(height: 6),
+          SizedBox(
+            width: double.infinity,
+            child: TextButton.icon(
+              onPressed: () {
+                Navigator.pop(context);
+                widget.onCancel!(inv);
+              },
+              icon: const Icon(Icons.cancel_outlined, size: 18),
+              label: const Text('Hủy hóa đơn', style: TextStyle(fontWeight: FontWeight.bold)),
+              style: TextButton.styleFrom(foregroundColor: AppColors.danger),
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -642,15 +537,7 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
         ],
       );
 
-  Widget _buildFeeItem(_FeeItem detail) {
-    final chargeLabel = _getChargeLabel(detail.chargeType, detail.serviceName);
-    final isMeter = detail.chargeType == 'PER_INDEX' ||
-        detail.chargeType == 'METERED' ||
-        detail.serviceName.toLowerCase().contains('điện') ||
-        detail.serviceName.toLowerCase().contains('nước');
-    final isWater = detail.serviceName.toLowerCase().contains('nước');
-    final meterUnit = isWater ? 'khối' : 'số';
-
+  Widget _buildFeeItem(InvoiceFeeLine line) {
     return Padding(
       padding: const EdgeInsets.all(14),
       child: Row(
@@ -661,59 +548,38 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  detail.serviceName,
+                  line.name,
                   style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF1E293B)),
                 ),
                 const SizedBox(height: 4),
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF1F5F9),
-                        borderRadius: BorderRadius.circular(5),
-                      ),
-                      child: Text(
-                        'Loại: $chargeLabel',
-                        style: const TextStyle(fontSize: 10, color: Color(0xFF475569), fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                  ],
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF1F5F9),
+                    borderRadius: BorderRadius.circular(5),
+                  ),
+                  child: Text(
+                    'Loại: ${line.typeLabel}',
+                    style: const TextStyle(fontSize: 10, color: Color(0xFF475569), fontWeight: FontWeight.w600),
+                  ),
                 ),
-                const SizedBox(height: 5),
-                if (isMeter && detail.oldReading != null && detail.newReading != null) ...[
+                if (line.usage != null) ...[
+                  const SizedBox(height: 5),
                   Text(
-                    'Chỉ số: ${detail.oldReading!.toStringAsFixed(0)} → ${detail.newReading!.toStringAsFixed(0)} (dùng ${detail.consumption?.toStringAsFixed(0) ?? (detail.newReading! - detail.oldReading!).toStringAsFixed(0)} $meterUnit)',
+                    line.usage!,
                     style: const TextStyle(fontSize: 11, color: Color(0xFF0284C7), fontWeight: FontWeight.w600),
-                  ),
-                ] else if (isMeter && detail.consumption != null && detail.consumption! > 0) ...[
-                  Text(
-                    'Tiêu thụ: ${detail.consumption!.toStringAsFixed(0)} $meterUnit',
-                    style: const TextStyle(fontSize: 11, color: Color(0xFF0284C7), fontWeight: FontWeight.w600),
-                  ),
-                ] else if (detail.chargeType == 'PER_PERSON' && detail.consumption != null) ...[
-                  Text(
-                    'Số người: ${detail.consumption!.toStringAsFixed(0)} người',
-                    style: const TextStyle(fontSize: 11, color: AppColors.textSecondaryLight),
-                  ),
-                ] else if (detail.consumption != null && detail.consumption! > 1) ...[
-                  Text(
-                    'Số lượng: ${detail.consumption!.toStringAsFixed(0)}',
-                    style: const TextStyle(fontSize: 11, color: AppColors.textSecondaryLight),
                   ),
                 ],
-                if (detail.unitPrice > 0) ...[
+                if (line.unitPrice != null) ...[
                   const SizedBox(height: 2),
-                  Text(
-                    'Đơn giá: ${_fmt(detail.unitPrice)}đ${isMeter ? '/$meterUnit' : detail.chargeType == 'PER_PERSON' ? '/người' : ''}',
-                    style: const TextStyle(fontSize: 11, color: AppColors.textSecondaryLight),
-                  ),
+                  Text(line.unitPrice!, style: const TextStyle(fontSize: 11, color: AppColors.textSecondaryLight)),
                 ],
               ],
             ),
           ),
+          const SizedBox(width: 12),
           Text(
-            '${_fmt(detail.totalCost)}đ',
+            '${_fmt(line.amount)}đ',
             style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF1E293B)),
           ),
         ],
@@ -725,7 +591,8 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(label, style: TextStyle(fontSize: size, color: AppColors.textSecondaryLight)),
+        Expanded(child: Text(label, style: TextStyle(fontSize: size, color: AppColors.textSecondaryLight))),
+        const SizedBox(width: 12),
         Text(
           value,
           style: TextStyle(
@@ -738,43 +605,17 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
     );
   }
 
-  Widget _buildFormulaItem(Map<String, dynamic> item) {
-    final serviceName = item['serviceName'] ?? 'Dịch vụ';
-    final chargeType = item['chargeType'] ?? '';
-    final basePrice = (item['basePrice'] as num?)?.toDouble() ?? 0;
-
-    String explanation = '';
-    if (chargeType == 'FIXED') {
-      explanation = 'Phí cố định hàng tháng = ${_fmt(basePrice)} đ';
-    } else if (chargeType == 'PER_PERSON') {
-      final residents = item['activeResidents'] ?? 1;
-      explanation = '${_fmt(basePrice)} đ/người × $residents người = ${_fmt(basePrice * (residents as num))} đ';
-    } else if (chargeType == 'PER_QUANTITY') {
-      final qty = item['quantity'] ?? 1;
-      explanation = '${_fmt(basePrice)} đ × $qty đơn vị = ${_fmt(basePrice * (qty as num))} đ';
-    } else if (chargeType == 'PER_INDEX' || chargeType == 'METERED') {
-      final oldR = (item['oldReading'] as num?)?.toDouble() ?? 0;
-      final newR = (item['newReading'] as num?)?.toDouble() ?? 0;
-      final cons = (newR - oldR).clamp(0, double.infinity);
-      final tiers = item['pricingTiers'] as List?;
-      if (tiers != null && tiers.isNotEmpty) {
-        explanation = 'Tiêu thụ: $newR - $oldR = ${cons.toStringAsFixed(0)} đơn vị (tính theo bậc thang)';
-      } else {
-        explanation = '($newR - $oldR) × ${_fmt(basePrice)} đ = ${_fmt(cons * basePrice)} đ';
-      }
-    }
-
+  Widget _buildFormulaItem(InvoiceFormula formula) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(serviceName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Color(0xFF1E293B))),
-          const SizedBox(height: 2),
-          Text(
-            explanation,
-            style: const TextStyle(fontSize: 10, color: Color(0xFF64748B), fontFamily: 'monospace'),
-          ),
+          Text(formula.name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Color(0xFF1E293B))),
+          for (final step in formula.steps) ...[
+            const SizedBox(height: 2),
+            Text(step, style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+          ],
         ],
       ),
     );

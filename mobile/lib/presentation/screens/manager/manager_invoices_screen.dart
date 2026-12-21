@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/services/invoice_service.dart';
 import '../../../core/services/motel_service.dart';
+import '../../widgets/invoice_detail_sheet.dart';
 import '../../widgets/viet_qr_payment_sheet.dart';
 
 // ─── helpers ────────────────────────────────────────────────────────────────
@@ -36,6 +37,15 @@ Widget _statusBadge(String status) {
   );
 }
 
+Widget _typeTag(InvoiceResult inv) {
+  final color = inv.isSettlement ? const Color(0xFF7C3AED) : const Color(0xFF64748B);
+  return Container(
+    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+    decoration: BoxDecoration(color: color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(6)),
+    child: Text(inv.isSettlement ? 'Tất toán' : 'Hàng tháng', style: TextStyle(color: color, fontSize: 10, fontWeight: FontWeight.w600)),
+  );
+}
+
 // ─── Main Screen ─────────────────────────────────────────────────────────────
 class ManagerInvoicesScreen extends StatefulWidget {
   const ManagerInvoicesScreen({Key? key}) : super(key: key);
@@ -48,6 +58,7 @@ class _ManagerInvoicesScreenState extends State<ManagerInvoicesScreen> {
   int? _selectedMotelId;
   bool _isLoading = true;
   String _selectedStatus = '';
+  String _selectedMonth = ''; // 'YYYY-MM-01', rỗng = tất cả các kỳ
   String _search = '';
   int _page = 0;
   int _totalPages = 0;
@@ -73,7 +84,7 @@ class _ManagerInvoicesScreenState extends State<ManagerInvoicesScreen> {
   Future<void> _loadInvoices() async {
     setState(() => _isLoading = true);
     try {
-      final res = await InvoiceService.list(motelId: _selectedMotelId, status: _selectedStatus.isEmpty ? null : _selectedStatus, page: _page, size: 20);
+      final res = await InvoiceService.list(motelId: _selectedMotelId, status: _selectedStatus.isEmpty ? null : _selectedStatus, billingMonth: _selectedMonth.isEmpty ? null : _selectedMonth, page: _page, size: 20);
       if (mounted) {
         setState(() {
           _invoices = res.content;
@@ -94,7 +105,16 @@ class _ManagerInvoicesScreenState extends State<ManagerInvoicesScreen> {
 
   double get _totalAmount => _invoices.fold(0, (s, i) => s + (i.totalAmount));
   double get _paidAmount => _invoices.fold(0, (s, i) => s + (i.paidAmount ?? 0));
-  double get _debtAmount => _totalAmount - _paidAmount;
+  double get _debtAmount => _invoices.fold(0, (s, i) => s + i.debt);
+
+  /// Kỳ để lọc: tháng sau và 12 tháng gần nhất.
+  List<String> get _monthOptions {
+    final now = DateTime.now();
+    return [
+      for (var i = -1; i < 12; i++)
+        DateTime(now.year, now.month - i).toIso8601String().substring(0, 10),
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -165,22 +185,35 @@ class _ManagerInvoicesScreenState extends State<ManagerInvoicesScreen> {
     color: Colors.white,
     padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
     child: Column(children: [
-      // Search
-      TextField(
-        controller: _searchCtrl,
-        onChanged: (v) => setState(() => _search = v),
-        style: const TextStyle(fontSize: 13),
-        decoration: InputDecoration(
-          hintText: 'Tìm theo phòng, mã HĐ...',
-          hintStyle: const TextStyle(fontSize: 13, color: AppColors.textSecondaryLight),
-          prefixIcon: const Icon(Icons.search_rounded, size: 18, color: AppColors.textSecondaryLight),
-          filled: true, fillColor: const Color(0xFFF8FAFC),
-          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
-          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
-          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: AppColors.primary, width: 1.5)),
-        ),
-      ),
+      Row(children: [
+        // Search
+        Expanded(flex: 3, child: TextField(
+          controller: _searchCtrl,
+          onChanged: (v) => setState(() => _search = v),
+          style: const TextStyle(fontSize: 13),
+          decoration: InputDecoration(
+            hintText: 'Tìm theo phòng, mã HĐ...',
+            hintStyle: const TextStyle(fontSize: 13, color: AppColors.textSecondaryLight),
+            prefixIcon: const Icon(Icons.search_rounded, size: 18, color: AppColors.textSecondaryLight),
+            filled: true, fillColor: const Color(0xFFF8FAFC),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
+            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
+            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: AppColors.primary, width: 1.5)),
+          ),
+        )),
+        const SizedBox(width: 8),
+        // Month filter
+        Expanded(flex: 2, child: _dropFilter<String>(
+          value: _selectedMonth,
+          hint: 'Kỳ',
+          items: [
+            const DropdownMenuItem(value: '', child: Text('Tất cả kỳ', style: TextStyle(fontSize: 12))),
+            for (final m in _monthOptions) DropdownMenuItem(value: m, child: Text('T${int.parse(m.substring(5, 7))}/${m.substring(0, 4)}', style: const TextStyle(fontSize: 12))),
+          ],
+          onChanged: (v) { setState(() { _selectedMonth = v ?? ''; _page = 0; }); _loadInvoices(); },
+        )),
+      ]),
       const SizedBox(height: 10),
       Row(children: [
         // Motel filter
@@ -253,25 +286,35 @@ class _ManagerInvoicesScreenState extends State<ManagerInvoicesScreen> {
               Container(width: 42, height: 42, decoration: BoxDecoration(color: AppColors.primary.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(11)), child: const Icon(Icons.receipt_long_rounded, color: AppColors.primary, size: 20)),
               const SizedBox(width: 12),
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Row(children: [
+                Wrap(spacing: 6, runSpacing: 2, crossAxisAlignment: WrapCrossAlignment.center, children: [
                   Text(inv.roomNumber != null ? 'Phòng ${inv.roomNumber}' : 'Phòng ${inv.roomId}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF1E293B))),
-                  const SizedBox(width: 6),
                   Text('#${inv.id}', style: const TextStyle(fontSize: 10, color: AppColors.textSecondaryLight, fontFamily: 'monospace')),
+                  _typeTag(inv),
                 ]),
                 const SizedBox(height: 3),
                 Text('${_fmtMonth(inv.billingMonth)}${inv.dueDate != null ? ' · Hạn: ${_fmtDate(inv.dueDate)}' : ''}', style: const TextStyle(fontSize: 11, color: AppColors.textSecondaryLight)),
               ])),
               Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                Text('${_fmt(inv.totalAmount)}đ', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF1E293B))),
+                Text('${_fmt(inv.displayAmount)}đ', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF1E293B))),
                 const SizedBox(height: 4),
                 _statusBadge(inv.status),
               ]),
             ]),
+            if (inv.balanceDeduction > 0) ...[
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Tổng ${_fmt(inv.totalAmount)}đ · ${inv.deductionLabel} ${_fmt(inv.balanceDeduction)}đ',
+                  style: const TextStyle(fontSize: 11, color: AppColors.textSecondaryLight),
+                ),
+              ),
+            ],
             // Paid progress for PARTIAL
-            if (inv.status == 'PARTIAL' && inv.totalAmount > 0) ...[
+            if (inv.status == 'PARTIAL') ...[
               const SizedBox(height: 10),
               Row(children: [
-                Expanded(child: ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(value: ((inv.paidAmount ?? 0) / inv.totalAmount).clamp(0, 1), minHeight: 5, backgroundColor: const Color(0xFFF1F5F9), valueColor: const AlwaysStoppedAnimation(AppColors.success)))),
+                Expanded(child: ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(value: inv.paidRatio, minHeight: 5, backgroundColor: const Color(0xFFF1F5F9), valueColor: const AlwaysStoppedAnimation(AppColors.success)))),
                 const SizedBox(width: 8),
                 Text('Đã thu: ${_fmt(inv.paidAmount ?? 0)}đ', style: const TextStyle(fontSize: 10, color: AppColors.textSecondaryLight)),
               ]),
@@ -306,84 +349,34 @@ class _ManagerInvoicesScreenState extends State<ManagerInvoicesScreen> {
   }
 
   void _showDetailSheet(InvoiceResult inv) {
-    showModalBottomSheet(
-      context: context, isScrollControlled: true, backgroundColor: Colors.transparent,
-      builder: (ctx) => DraggableScrollableSheet(
-        initialChildSize: 0.6, maxChildSize: 0.9, minChildSize: 0.4,
-        builder: (_, sc) => Container(
-          decoration: const BoxDecoration(color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
-          child: Column(children: [
-            // Handle
-            const SizedBox(height: 12),
-            Center(child: Container(width: 40, height: 4, decoration: BoxDecoration(color: const Color(0xFFE2E8F0), borderRadius: BorderRadius.circular(2)))),
-            const SizedBox(height: 16),
-            Expanded(child: SingleChildScrollView(controller: sc, padding: const EdgeInsets.fromLTRB(24, 0, 24, 32), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              // Header
-              Row(children: [
-                Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: AppColors.primary.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(12)), child: const Icon(Icons.receipt_long_rounded, color: AppColors.primary, size: 24)),
-                const SizedBox(width: 14),
-                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(inv.roomNumber != null ? 'Phòng ${inv.roomNumber}' : 'Phòng ${inv.roomId}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
-                  Text('Mã HĐ #${inv.id}', style: const TextStyle(fontSize: 12, color: AppColors.textSecondaryLight, fontFamily: 'monospace')),
-                ])),
-                _statusBadge(inv.status),
-              ]),
-              const SizedBox(height: 20),
-              // Info grid
-              _detailRow('Kỳ thanh toán', _fmtMonth(inv.billingMonth)),
-              _detailRow('Hạn thanh toán', _fmtDate(inv.dueDate)),
-              const Divider(height: 24),
-              _detailRow('Tổng tiền', '${_fmt(inv.totalAmount)}đ', bold: true, color: const Color(0xFF1E293B)),
-              _detailRow('Đã thu', '${_fmt(inv.paidAmount ?? 0)}đ', color: AppColors.success),
-              _detailRow('Còn nợ', '${_fmt(inv.totalAmount - (inv.paidAmount ?? 0))}đ', color: inv.status == 'PAID' ? AppColors.success : AppColors.danger),
-              if (inv.status == 'PARTIAL' && inv.totalAmount > 0) ...[
-                const SizedBox(height: 10),
-                ClipRRect(borderRadius: BorderRadius.circular(6), child: LinearProgressIndicator(value: ((inv.paidAmount ?? 0) / inv.totalAmount).clamp(0, 1), minHeight: 8, backgroundColor: const Color(0xFFF1F5F9), valueColor: const AlwaysStoppedAnimation(AppColors.success))),
-              ],
-              const SizedBox(height: 20),
-              // Action
-              if (inv.status == 'PENDING' || inv.status == 'PARTIAL')
-                SizedBox(width: double.infinity, child: OutlinedButton.icon(
-                  onPressed: () { Navigator.pop(ctx); _showQr(inv); },
-                  icon: const Icon(Icons.qr_code_2_rounded),
-                  label: const Text('Mã QR thanh toán', style: TextStyle(fontWeight: FontWeight.bold)),
-                  style: OutlinedButton.styleFrom(foregroundColor: AppColors.primary, side: const BorderSide(color: AppColors.primary), padding: const EdgeInsets.symmetric(vertical: 14), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
-                )),
-              if (inv.status == 'PENDING' || inv.status == 'PARTIAL') const SizedBox(height: 10),
-              if (inv.status == 'PENDING' || inv.status == 'PARTIAL')
-                SizedBox(width: double.infinity, child: ElevatedButton.icon(
-                  onPressed: () { Navigator.pop(ctx); _showPaymentSheet(inv); },
-                  icon: const Icon(Icons.credit_card_rounded),
-                  label: const Text('Thu tiền', style: TextStyle(fontWeight: FontWeight.bold)),
-                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 14), elevation: 0, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
-                )),
-              if (inv.status == 'PENDING' || inv.status == 'PARTIAL') const SizedBox(height: 10),
-              if (inv.status != 'VOID' && inv.status != 'CANCELLED')
-                SizedBox(width: double.infinity, child: OutlinedButton.icon(
-                  onPressed: () async {
-                    Navigator.pop(ctx);
-                    final confirm = await showDialog<bool>(context: context, builder: (d) => AlertDialog(
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                      title: const Text('Hủy hóa đơn', style: TextStyle(fontWeight: FontWeight.bold)),
-                      content: const Text('Bạn có chắc muốn hủy hóa đơn này?'),
-                      actions: [
-                        TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Không')),
-                        ElevatedButton(onPressed: () => Navigator.pop(d, true), style: ElevatedButton.styleFrom(backgroundColor: AppColors.danger, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))), child: const Text('Hủy HĐ')),
-                      ],
-                    ));
-                    if (confirm == true) {
-                      try { await InvoiceService.delete(inv.id); _loadInvoices(); _showSnack('Đã hủy hóa đơn.'); } catch (e) { _showSnack('Lỗi: ${e.toString().replaceFirst('Exception: ', '')}'); }
-                    }
-                  },
-                  icon: const Icon(Icons.cancel_outlined, size: 18),
-                  label: const Text('Hủy hóa đơn', style: TextStyle(fontWeight: FontWeight.bold)),
-                  style: OutlinedButton.styleFrom(foregroundColor: AppColors.danger, side: const BorderSide(color: AppColors.danger), padding: const EdgeInsets.symmetric(vertical: 12), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
-                )),
-            ]))),
-          ]),
-        ),
-      ),
+    InvoiceDetailSheet.show(
+      context,
+      invoiceId: inv.id,
+      initialInvoice: inv,
+      onPaymentSuccess: _loadInvoices,
+      onCollect: _showPaymentSheet,
+      onCancel: _confirmCancel,
     );
+  }
+
+  Future<void> _confirmCancel(InvoiceResult inv) async {
+    final confirm = await showDialog<bool>(context: context, builder: (d) => AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      title: const Text('Hủy hóa đơn', style: TextStyle(fontWeight: FontWeight.bold)),
+      content: const Text('Bạn có chắc muốn hủy hóa đơn này?'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Không')),
+        ElevatedButton(onPressed: () => Navigator.pop(d, true), style: ElevatedButton.styleFrom(backgroundColor: AppColors.danger, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))), child: const Text('Hủy hóa đơn')),
+      ],
+    ));
+    if (confirm != true) return;
+    try {
+      await InvoiceService.delete(inv.id);
+      _loadInvoices();
+      _showSnack('Đã hủy hóa đơn.');
+    } catch (e) {
+      _showSnack('Lỗi: ${e.toString().replaceFirst('Exception: ', '')}');
+    }
   }
 
   Widget _detailRow(String label, String value, {bool bold = false, Color? color}) => Padding(
@@ -395,7 +388,7 @@ class _ManagerInvoicesScreenState extends State<ManagerInvoicesScreen> {
   );
 
   void _showPaymentSheet(InvoiceResult inv) {
-    final amountCtrl = TextEditingController(text: (inv.totalAmount - (inv.paidAmount ?? 0)).toStringAsFixed(0));
+    final amountCtrl = TextEditingController(text: inv.debt.toStringAsFixed(0));
     String paymentMethod = 'CASH';
 
     showModalBottomSheet(
@@ -416,7 +409,14 @@ class _ManagerInvoicesScreenState extends State<ManagerInvoicesScreen> {
                 Text('Phòng ${inv.roomNumber ?? inv.roomId} · #${inv.id}', style: const TextStyle(fontSize: 12, color: AppColors.textSecondaryLight)),
               ])),
             ]),
-            const SizedBox(height: 20),
+            const SizedBox(height: 16),
+            if (inv.balanceDeduction > 0 || inv.paidAmount > 0) ...[
+              _detailRow('Tổng hóa đơn', '${_fmt(inv.totalAmount)}đ'),
+              if (inv.balanceDeduction > 0) _detailRow(inv.deductionLabel, '-${_fmt(inv.balanceDeduction)}đ', color: AppColors.success),
+              if (inv.paidAmount > 0) _detailRow('Đã thu', '-${_fmt(inv.paidAmount)}đ', color: AppColors.success),
+            ],
+            _detailRow('Số tiền cần thu', '${_fmt(inv.debt)}đ', bold: true, color: AppColors.danger),
+            const SizedBox(height: 12),
             // Amount
             const Text('Số tiền thu *', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF374151))),
             const SizedBox(height: 8),

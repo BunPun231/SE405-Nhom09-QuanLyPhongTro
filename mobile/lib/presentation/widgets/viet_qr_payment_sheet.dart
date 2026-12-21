@@ -112,7 +112,7 @@ class _VietQrPaymentSheetState extends State<VietQrPaymentSheet> {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('Hóa đơn vẫn chưa thanh toán (Đã trả: ${_fmt(inv.paidAmount)}đ / Còn lại: ${_fmt(inv.totalAmount - inv.paidAmount)}đ).'),
+              content: Text('Hóa đơn vẫn chưa thanh toán (Đã trả: ${_fmt(inv.paidAmount)}đ / Còn lại: ${_fmt(inv.debt)}đ).'),
               behavior: SnackBarBehavior.floating,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
             ),
