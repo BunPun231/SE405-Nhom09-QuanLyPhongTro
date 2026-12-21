@@ -86,7 +86,7 @@ class _TenantInvoicesScreenState extends State<TenantInvoicesScreen> {
 
   double get _totalAmount => _invoices.fold(0, (sum, i) => sum + i.totalAmount);
   double get _paidAmount => _invoices.fold(0, (sum, i) => sum + i.paidAmount);
-  double get _debtAmount => _totalAmount - _paidAmount;
+  double get _debtAmount => _invoices.fold(0, (sum, i) => sum + i.debt);
 
   @override
   Widget build(BuildContext context) {
@@ -367,7 +367,7 @@ class _TenantInvoicesScreenState extends State<TenantInvoicesScreen> {
                                   overflow: TextOverflow.ellipsis,
                                 ),
                                 Text(
-                                  'Mã HĐ: #${inv.id}',
+                                  'Mã HĐ: #${inv.id}${inv.isSettlement ? ' · Tất toán' : ''}',
                                   style: const TextStyle(fontSize: 10, color: AppColors.textSecondaryLight, fontFamily: 'monospace'),
                                 ),
                               ],
@@ -403,10 +403,10 @@ class _TenantInvoicesScreenState extends State<TenantInvoicesScreen> {
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
-                          const Text('Tổng tiền', style: TextStyle(fontSize: 10, color: AppColors.textSecondaryLight)),
+                          Text(isPending ? 'Còn phải đóng' : 'Tổng tiền', style: const TextStyle(fontSize: 10, color: AppColors.textSecondaryLight)),
                           const SizedBox(height: 2),
                           Text(
-                            '${_fmt(inv.totalAmount)}đ',
+                            '${_fmt(inv.displayAmount)}đ',
                             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
                           ),
                         ],
@@ -414,6 +414,14 @@ class _TenantInvoicesScreenState extends State<TenantInvoicesScreen> {
                     ],
                   ),
                 ),
+
+                if (inv.balanceDeduction > 0) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    'Tổng ${_fmt(inv.totalAmount)}đ · ${inv.deductionLabel} ${_fmt(inv.balanceDeduction)}đ',
+                    style: const TextStyle(fontSize: 11, color: AppColors.textSecondaryLight),
+                  ),
+                ],
 
                 // Partial progress bar if PARTIAL
                 if (inv.status == 'PARTIAL' && inv.totalAmount > 0) ...[
@@ -424,7 +432,7 @@ class _TenantInvoicesScreenState extends State<TenantInvoicesScreen> {
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(4),
                           child: LinearProgressIndicator(
-                            value: (inv.paidAmount / inv.totalAmount).clamp(0, 1),
+                            value: inv.paidRatio,
                             minHeight: 5,
                             backgroundColor: const Color(0xFFF1F5F9),
                             valueColor: const AlwaysStoppedAnimation(Color(0xFF059669)),

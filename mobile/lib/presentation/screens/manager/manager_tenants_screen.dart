@@ -1,9 +1,9 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/services/resident_service.dart';
 import '../../../core/services/invoice_service.dart';
 import '../../../core/services/face_recognition_service.dart';
+import '../../widgets/proof_image.dart';
 import '../tenant/face_register_screen.dart';
 
 class ManagerTenantsScreen extends StatefulWidget {
@@ -120,6 +120,9 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
   // MODAL: Xem chi tiết khách thuê (tương ứng Resident Detail Modal của Web FE)
   // ─────────────────────────────────────────────────────────────────────────────
   void _showResidentDetailSheet(ResidentResult resident) {
+    // Danh sách không kèm ảnh CCCD (rất nặng) nên phải tải riêng hồ sơ.
+    final profile = ResidentService.get(resident.userId);
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -342,48 +345,43 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
                     ),
                     const SizedBox(height: 20),
 
-                    // Hiển thị ảnh CCCD minh chứng (nếu có)
-                    if (resident.idCardFrontUrl != null ||
-                        resident.idCardBackUrl != null) ...[
-                      const Text('Ảnh CCCD minh chứng',
-                          style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.bold,
-                              color: Color(0xFF334155))),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text('Mặt trước',
-                                    style: TextStyle(
-                                        fontSize: 11,
-                                        color: AppColors.textSecondaryLight)),
-                                const SizedBox(height: 6),
-                                _buildCccdImage(resident.idCardFrontUrl),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text('Mặt sau',
-                                    style: TextStyle(
-                                        fontSize: 11,
-                                        color: AppColors.textSecondaryLight)),
-                                const SizedBox(height: 6),
-                                _buildCccdImage(resident.idCardBackUrl),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 24),
-                    ],
+                    // Hiển thị ảnh CCCD minh chứng
+                    const Text('Ảnh CCCD minh chứng',
+                        style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF334155))),
+                    const SizedBox(height: 10),
+                    FutureBuilder<ResidentResult>(
+                      future: profile,
+                      builder: (_, snap) {
+                        if (snap.connectionState != ConnectionState.done) {
+                          return const SizedBox(
+                            height: 90,
+                            child: Center(
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2)),
+                          );
+                        }
+                        if (snap.hasError) {
+                          return Text('Không tải được ảnh: ${snap.error}',
+                              style: const TextStyle(
+                                  fontSize: 12, color: AppColors.danger));
+                        }
+                        return Row(
+                          children: [
+                            Expanded(
+                                child: _buildCccdImage(
+                                    'Mặt trước', snap.data!.idCardFrontUrl)),
+                            const SizedBox(width: 12),
+                            Expanded(
+                                child: _buildCccdImage(
+                                    'Mặt sau', snap.data!.idCardBackUrl)),
+                          ],
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 24),
 
                     // Nút thao tác: Vô hiệu hóa (Deactivate) / Sửa / Đóng
                     Row(
@@ -507,11 +505,20 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
         TextEditingController(text: editingResident?.idCardNumber ?? '');
     final emailCtrl = TextEditingController(text: editingResident?.email ?? '');
 
+    // Ảnh đã lưu phải tải riêng vì danh sách không kèm ảnh; chỉ ảnh vừa chọn mới được gửi lên.
+    final savedProfile =
+        isEditing ? ResidentService.get(editingResident.userId) : null;
+    String? newFront;
+    String? newBack;
+    bool saving = false;
+    String? formError;
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => Padding(
+      builder: (_) => StatefulBuilder(
+        builder: (ctx, setSheetState) => Padding(
         padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
         child: Container(
           decoration: const BoxDecoration(
@@ -598,6 +605,52 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
                     'email@example.com', Icons.email_outlined,
                     inputType: TextInputType.emailAddress),
                 const SizedBox(height: 16),
+                FutureBuilder<ResidentResult>(
+                  future: savedProfile,
+                  builder: (_, snap) {
+                    final loading = isEditing &&
+                        snap.connectionState != ConnectionState.done;
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: ProofImageField(
+                                label: 'CCCD mặt trước',
+                                value: newFront ?? snap.data?.idCardFrontUrl,
+                                loading: loading,
+                                onChanged: (v) =>
+                                    setSheetState(() => newFront = v),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: ProofImageField(
+                                label: 'CCCD mặt sau',
+                                value: newBack ?? snap.data?.idCardBackUrl,
+                                loading: loading,
+                                onChanged: (v) =>
+                                    setSheetState(() => newBack = v),
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (snap.hasError)
+                          const Padding(
+                            padding: EdgeInsets.only(top: 6),
+                            child: Text(
+                              'Không tải được ảnh đã lưu. Ảnh cũ vẫn được giữ nếu bạn không chọn ảnh mới.',
+                              style: TextStyle(
+                                  fontSize: 11, color: AppColors.warning),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+                const SizedBox(height: 16),
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
@@ -622,12 +675,18 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
                     ],
                   ),
                 ),
+                if (formError != null) ...[
+                  const SizedBox(height: 12),
+                  Text(formError!,
+                      style: const TextStyle(
+                          fontSize: 12, color: AppColors.danger)),
+                ],
                 const SizedBox(height: 28),
                 Row(
                   children: [
                     Expanded(
                       child: TextButton(
-                        onPressed: () => Navigator.pop(ctx),
+                        onPressed: saving ? null : () => Navigator.pop(ctx),
                         style: TextButton.styleFrom(
                           padding: const EdgeInsets.symmetric(vertical: 14),
                           shape: RoundedRectangleBorder(
@@ -645,19 +704,19 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
                     Expanded(
                       flex: 2,
                       child: ElevatedButton(
-                        onPressed: () async {
+                        onPressed: saving ? null : () async {
                           if (nameCtrl.text.trim().isEmpty ||
                               phoneCtrl.text.trim().isEmpty ||
                               idCardCtrl.text.trim().isEmpty) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                  content: Text(
-                                      'Vui lòng điền đủ họ tên, SĐT và CCCD!'),
-                                  backgroundColor: AppColors.warning),
-                            );
+                            setSheetState(() => formError =
+                                'Vui lòng điền đủ họ tên, SĐT và CCCD!');
                             return;
                           }
-                          Navigator.pop(ctx);
+                          // Chỉ đóng form khi lưu xong, để lỗi mạng không làm mất ảnh vừa chụp.
+                          setSheetState(() {
+                            saving = true;
+                            formError = null;
+                          });
                           try {
                             if (isEditing) {
                               await ResidentService.update(
@@ -667,6 +726,9 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
                                 'email': emailCtrl.text.trim().isNotEmpty
                                     ? emailCtrl.text.trim()
                                     : null,
+                                if (newFront != null)
+                                  'idCardFrontUrl': newFront,
+                                if (newBack != null) 'idCardBackUrl': newBack,
                               });
                             } else {
                               await ResidentService.create(
@@ -676,8 +738,11 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
                                 email: emailCtrl.text.trim().isNotEmpty
                                     ? emailCtrl.text.trim()
                                     : null,
+                                idCardFrontUrl: newFront,
+                                idCardBackUrl: newBack,
                               );
                             }
+                            if (ctx.mounted) Navigator.pop(ctx);
                             _loadResidents();
                             if (mounted) {
                               ScaffoldMessenger.of(context).showSnackBar(
@@ -693,7 +758,12 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
                               );
                             }
                           } catch (e) {
-                            if (mounted) {
+                            if (ctx.mounted) {
+                              setSheetState(() {
+                                saving = false;
+                                formError = 'Không lưu được: $e';
+                              });
+                            } else if (mounted) {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(
                                     content: Text('Lỗi: $e'),
@@ -710,7 +780,11 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
                               borderRadius: BorderRadius.circular(14)),
                         ),
                         child: Text(
-                          isEditing ? 'Lưu thay đổi' : 'Thêm khách thuê',
+                          saving
+                              ? 'Đang lưu...'
+                              : isEditing
+                                  ? 'Lưu thay đổi'
+                                  : 'Thêm khách thuê',
                           style: const TextStyle(
                               color: Colors.white,
                               fontWeight: FontWeight.bold,
@@ -725,60 +799,43 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
           ),
         ),
       ),
-    );
-  }
-
-  Widget _buildCccdImage(String? url) {
-    if (url == null || url.isEmpty) {
-      return Container(
-        height: 90,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: const Color(0xFFF8FAFC),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: const Color(0xFFE2E8F0)),
-        ),
-        child: const Text('Chưa có ảnh',
-            style: TextStyle(fontSize: 12, color: AppColors.textSecondaryLight)),
-      );
-    }
-
-    if (url.startsWith('data:image')) {
-      try {
-        final commaIdx = url.indexOf(',');
-        final base64Str = url.substring(commaIdx + 1);
-        final bytes = base64Decode(base64Str);
-        return ClipRRect(
-          borderRadius: BorderRadius.circular(12),
-          child: Image.memory(bytes,
-              height: 90, width: double.infinity, fit: BoxFit.cover),
-        );
-      } catch (e) {
-        // Fallback
-      }
-    }
-
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(12),
-      child: Image.network(
-        url,
-        height: 90,
-        width: double.infinity,
-        fit: BoxFit.cover,
-        errorBuilder: (ctx, _, __) => Container(
-          height: 90,
-          decoration: BoxDecoration(
-              color: const Color(0xFFF1F5F9),
-              borderRadius: BorderRadius.circular(12)),
-          child: const Center(
-              child: Icon(Icons.broken_image_rounded,
-                  color: AppColors.textSecondaryLight)),
-        ),
       ),
     );
   }
 
-
+  Widget _buildCccdImage(String side, String? url) {
+    final hasImage = url != null && url.isNotEmpty;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(side,
+            style: const TextStyle(
+                fontSize: 11, color: AppColors.textSecondaryLight)),
+        const SizedBox(height: 6),
+        if (hasImage)
+          GestureDetector(
+            onTap: () => showProofImage(context, url, title: 'CCCD $side'),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: ProofImage(url, height: 90),
+            ),
+          )
+        else
+          Container(
+            height: 90,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: const Color(0xFFF8FAFC),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: const Text('Chưa có ảnh',
+                style: TextStyle(
+                    fontSize: 12, color: AppColors.textSecondaryLight)),
+          ),
+      ],
+    );
+  }
 
   Widget _buildDetailRow(IconData icon, String label, String value) {
     return Row(

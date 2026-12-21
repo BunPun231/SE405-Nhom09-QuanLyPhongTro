@@ -3,6 +3,7 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/services/contract_service.dart';
 import '../../../core/services/service_service.dart';
 import '../../../core/services/invoice_service.dart';
+import '../../widgets/proof_image.dart';
 
 class _TenantServiceCell {
   final int serviceId;
@@ -154,18 +155,25 @@ class _TenantUtilityReadingScreenState extends State<TenantUtilityReadingScreen>
     if (_roomId == null) return;
     final cells = _serviceCells;
     final ctrls = <int, TextEditingController>{};
+    // Mỗi lần gửi tạo một bản ghi mới, nên gửi kèm lại ảnh cũ nếu khách không đổi ảnh.
+    final images = <int, String?>{};
 
     for (final cell in cells) {
       ctrls[cell.serviceId] = TextEditingController(
         text: cell.currentReading?.newReading?.toStringAsFixed(0) ?? '',
       );
+      images[cell.serviceId] = cell.currentReading?.imageUrl;
     }
+    final sent = <int>{};
+    bool sending = false;
+    String? error;
 
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => Padding(
+      builder: (_) => StatefulBuilder(
+        builder: (ctx, setSheetState) => Padding(
         padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
         child: Container(
           decoration: const BoxDecoration(
@@ -289,6 +297,15 @@ class _TenantUtilityReadingScreenState extends State<TenantUtilityReadingScreen>
                                 ),
                               ],
                             ),
+                            if (!approved) ...[
+                              const SizedBox(height: 10),
+                              ProofImageField(
+                                label: 'Ảnh đồng hồ',
+                                value: images[cell.serviceId],
+                                maxSize: 900,
+                                onChanged: (v) => setSheetState(() => images[cell.serviceId] = v),
+                              ),
+                            ],
                           ],
                         ),
                       );
@@ -296,15 +313,16 @@ class _TenantUtilityReadingScreenState extends State<TenantUtilityReadingScreen>
                   ),
                 ),
               ),
+              if (error != null) ...[
+                const SizedBox(height: 10),
+                Text(error!, style: const TextStyle(fontSize: 12, color: AppColors.danger)),
+              ],
               const SizedBox(height: 16),
               Row(
                 children: [
                   Expanded(
                     child: OutlinedButton(
-                      onPressed: () {
-                        Navigator.pop(ctx);
-                        for (final c in ctrls.values) c.dispose();
-                      },
+                      onPressed: sending ? null : () => Navigator.pop(ctx),
                       style: OutlinedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(vertical: 14),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -316,59 +334,66 @@ class _TenantUtilityReadingScreenState extends State<TenantUtilityReadingScreen>
                   Expanded(
                     flex: 2,
                     child: ElevatedButton(
-                      onPressed: () async {
-                        Navigator.pop(ctx);
-                        bool submitted = false;
-
+                      onPressed: sending ? null : () async {
+                        final toSend = <_TenantServiceCell, double>{};
                         for (final cell in cells) {
-                          if (cell.currentReading?.status == 'APPROVED') continue;
-                          final text = ctrls[cell.serviceId]?.text.trim() ?? '';
-                          if (text.isEmpty) continue;
-                          final val = double.tryParse(text);
-                          if (val == null) continue;
-
-                          if (val < cell.oldReading) {
-                            if (mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text('Chỉ số ${cell.serviceName} phải >= ${cell.oldReading}!'), backgroundColor: AppColors.danger),
-                              );
-                            }
+                          if (cell.currentReading?.status == 'APPROVED' || sent.contains(cell.serviceId)) continue;
+                          final val = double.tryParse(ctrls[cell.serviceId]!.text.trim());
+                          if (val == null) {
+                            if (images[cell.serviceId] == null) continue;
+                            setSheetState(() => error = 'Vui lòng nhập chỉ số ${cell.serviceName} cho ảnh đã chọn!');
                             return;
                           }
+                          if (val < cell.oldReading) {
+                            setSheetState(() => error = 'Chỉ số ${cell.serviceName} phải >= ${cell.oldReading.toStringAsFixed(0)}!');
+                            return;
+                          }
+                          toSend[cell] = val;
+                        }
+                        if (toSend.isEmpty) {
+                          setSheetState(() => error = 'Vui lòng nhập chỉ số mới.');
+                          return;
+                        }
 
-                          submitted = true;
+                        // Chỉ đóng form khi gửi xong hết, để lỗi mạng không làm mất ảnh vừa chụp.
+                        setSheetState(() {
+                          sending = true;
+                          error = null;
+                        });
+                        final errors = <String>[];
+                        for (final entry in toSend.entries) {
+                          final cell = entry.key;
                           try {
                             await MeterReadingService.submit(
                               roomId: _roomId!,
                               serviceId: cell.serviceId,
                               billingMonth: '$_billingMonth-01',
-                              newReading: val,
+                              newReading: entry.value,
+                              readingImageUrl: images[cell.serviceId],
                             );
+                            sent.add(cell.serviceId);
                           } catch (e) {
-                            if (mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text('Lỗi gửi ${cell.serviceName}: $e'), backgroundColor: AppColors.danger),
-                              );
-                            }
+                            errors.add('${cell.serviceName}: $e');
                           }
                         }
 
-                        for (final c in ctrls.values) c.dispose();
-
-                        if (submitted) {
-                          _loadData();
-                          if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Đã gửi chỉ số thành công! Chờ quản lý duyệt.'), backgroundColor: AppColors.success),
-                            );
-                          }
-                        } else {
-                          if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Vui lòng nhập chỉ số mới.')),
-                            );
-                          }
+                        if (!mounted) return;
+                        _loadData();
+                        final failed = 'Chưa gửi được ${errors.join('\n')}';
+                        if (errors.isNotEmpty && ctx.mounted) {
+                          setSheetState(() {
+                            sending = false;
+                            error = failed;
+                          });
+                          return;
                         }
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(errors.isEmpty ? 'Đã gửi chỉ số thành công! Chờ quản lý duyệt.' : failed),
+                            backgroundColor: errors.isEmpty ? AppColors.success : AppColors.danger,
+                          ),
+                        );
                       },
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppColors.primary,
@@ -376,7 +401,7 @@ class _TenantUtilityReadingScreenState extends State<TenantUtilityReadingScreen>
                         padding: const EdgeInsets.symmetric(vertical: 14),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                       ),
-                      child: const Text('Gửi Báo Chỉ Số', style: TextStyle(fontWeight: FontWeight.bold)),
+                      child: Text(sending ? 'Đang gửi...' : 'Gửi Báo Chỉ Số', style: const TextStyle(fontWeight: FontWeight.bold)),
                     ),
                   ),
                 ],
@@ -384,6 +409,7 @@ class _TenantUtilityReadingScreenState extends State<TenantUtilityReadingScreen>
             ],
           ),
         ),
+      ),
       ),
     );
   }
@@ -403,6 +429,10 @@ class _TenantUtilityReadingScreenState extends State<TenantUtilityReadingScreen>
       case 'SUBMITTED':
         color = const Color(0xFF3B82F6);
         label = 'Đã nộp';
+        break;
+      case 'PENDING':
+        color = AppColors.warning;
+        label = 'Chờ duyệt';
         break;
       default:
         color = AppColors.warning;
@@ -620,6 +650,16 @@ class _TenantUtilityReadingScreenState extends State<TenantUtilityReadingScreen>
                                             ],
                                           ),
                                         ),
+                                        if (cell.currentReading?.imageUrl != null) ...[
+                                          const SizedBox(height: 10),
+                                          GestureDetector(
+                                            onTap: () => showProofImage(context, cell.currentReading!.imageUrl!, title: 'Ảnh đồng hồ ${cell.serviceName}'),
+                                            child: ClipRRect(
+                                              borderRadius: BorderRadius.circular(12),
+                                              child: ProofImage(cell.currentReading!.imageUrl!, height: 110),
+                                            ),
+                                          ),
+                                        ],
                                       ],
                                     ),
                                   ),

@@ -315,20 +315,37 @@ class ContractService {
     return SettlementCalcResult.fromJson(data as Map<String, dynamic>);
   }
 
+  /// Tiền cọc mặc định khi lập hợp đồng = giá thuê × % cọc của khu trọ (chưa đặt % thì tính 100%), giống web.
+  static double defaultDeposit(double rentPrice, double? depositPercent) =>
+      (rentPrice * (depositPercent ?? 100) / 100).roundToDouble();
+
+  /// Hóa đơn tất toán đã xuất của hợp đồng — GET /api/v1/settlements/contract/{contractId}
+  /// Trả về null nếu hợp đồng chưa có hóa đơn tất toán (ví dụ mới chỉ báo ngày chuyển đi).
+  static Future<SettlementCalcResult?> getSettlement(int contractId) async {
+    try {
+      final data = await ApiClient.get('/api/v1/settlements/contract/$contractId');
+      return data is Map<String, dynamic> ? SettlementCalcResult.fromJson(data) : null;
+    } on ApiException catch (e) {
+      if (e.status == 404) return null;
+      rethrow;
+    }
+  }
+
   /// Xác nhận thanh lý — POST /api/v1/settlements/{contractId}/confirm
-  static Future<void> confirmSettlement({
+  static Future<SettlementConfirmResult> confirmSettlement({
     required int contractId,
     required String moveOutDate,
     double? finalElectricReading,
     double? finalWaterReading,
     List<DamageItemInput> damages = const [],
   }) async {
-    await ApiClient.post('/api/v1/settlements/$contractId/confirm', body: {
+    final data = await ApiClient.post('/api/v1/settlements/$contractId/confirm', body: {
       'moveOutDate': moveOutDate,
       if (finalElectricReading != null) 'finalElectricReading': finalElectricReading,
       if (finalWaterReading != null) 'finalWaterReading': finalWaterReading,
       'damages': damages.map((d) => d.toJson()).toList(),
     });
+    return SettlementConfirmResult.fromJson(data as Map<String, dynamic>);
   }
 
   /// Cancel contract — POST /api/contracts/{id}/cancel
@@ -368,6 +385,13 @@ class SettlementCalcResult {
   final double repairFees;
   final double netAmount;
 
+  /// Chỉ có khi hóa đơn tất toán đã được xuất (lấy từ [ContractService.getSettlement]).
+  final int? settlementInvoiceId;
+  final double totalAmount;
+  final double balanceDeduction;
+  final double remainingAmount;
+  final List<SettlementLine> details;
+
   SettlementCalcResult({
     required this.deposit,
     required this.currentDebt,
@@ -375,6 +399,11 @@ class SettlementCalcResult {
     required this.finalUtilities,
     required this.repairFees,
     required this.netAmount,
+    this.settlementInvoiceId,
+    this.totalAmount = 0,
+    this.balanceDeduction = 0,
+    this.remainingAmount = 0,
+    this.details = const [],
   });
 
   factory SettlementCalcResult.fromJson(Map<String, dynamic> j) {
@@ -386,6 +415,41 @@ class SettlementCalcResult {
       finalUtilities: n('finalUtilities'),
       repairFees: n('repairFees'),
       netAmount: n('netAmount'),
+      settlementInvoiceId: (j['settlementInvoiceId'] as num?)?.toInt(),
+      totalAmount: n('totalAmount'),
+      balanceDeduction: n('balanceDeduction'),
+      remainingAmount: n('remainingAmount'),
+      details: [
+        for (final d in (j['details'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>())
+          SettlementLine(d['description'] ?? '', (d['lineTotal'] as num?)?.toDouble() ?? 0),
+      ],
     );
   }
+}
+
+/// Một khoản phí trong hóa đơn tất toán.
+class SettlementLine {
+  final String description;
+  final double amount;
+  const SettlementLine(this.description, this.amount);
+}
+
+/// Kết quả xác nhận tất toán (mirror SettlementConfirmationResult).
+class SettlementConfirmResult {
+  final String contractStatus;
+
+  /// Số tiền khách còn phải đóng trên hóa đơn tất toán sau khi trừ cọc.
+  final double remainingAmount;
+  final double refundAmount;
+
+  SettlementConfirmResult({required this.contractStatus, required this.remainingAmount, required this.refundAmount});
+
+  /// Còn nợ hóa đơn tất toán nên hợp đồng chưa thanh lý; hệ thống tự thanh lý khi hóa đơn được thu đủ.
+  bool get awaitingPayment => contractStatus == 'PENDING_LIQUIDATION';
+
+  factory SettlementConfirmResult.fromJson(Map<String, dynamic> j) => SettlementConfirmResult(
+        contractStatus: j['contractStatus'] ?? '',
+        remainingAmount: (j['settlementInvoice']?['remainingAmount'] as num?)?.toDouble() ?? 0,
+        refundAmount: (j['refundTransaction']?['amount'] as num?)?.toDouble() ?? 0,
+      );
 }
