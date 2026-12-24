@@ -149,4 +149,67 @@ class SettlementServiceTest {
         assertThat(captor.getValue()).allSatisfy(saved ->
                 assertThat(saved.getStatus()).isEqualTo(ServiceUsage.ServiceUsageStatus.CANCELLED));
     }
+
+    @Test
+    @DisplayName("Settlement lines, as the DB computes them (quantity * unit price), add up to the invoice total")
+    void confirmSettlement_linesAddUpToTotal() {
+        Contract contract = new Contract();
+        contract.setId(1L);
+        contract.setTenantId(tenantId);
+        contract.setRoomId(10L);
+        contract.setPrimaryResidentUserId(UUID.randomUUID());
+        contract.setRentPrice(new BigDecimal("3000000"));
+        contract.setDepositAmount(new BigDecimal("1000000"));
+        contract.setStatus(Contract.ContractStatus.ACTIVE);
+
+        Room room = new Room();
+        room.setId(10L);
+        room.setMotelId(99L);
+
+        ServiceUsage usage = new ServiceUsage();
+        usage.setId(55L);
+        usage.setServiceId(88L);
+        usage.setRegisteredQuantity(2);
+
+        RentalService service = new RentalService();
+        service.setId(88L);
+        service.setMotelId(99L);
+        service.setName("Gửi xe");
+        service.setChargeType(ChargeType.PER_QUANTITY);
+
+        BillingStrategy strategy = mock(BillingStrategy.class);
+        when(strategyFactory.getStrategy(anyString(), anyBoolean())).thenReturn(strategy);
+        when(strategy.calculate(any(BillingContext.class))).thenReturn(List.of(
+                new InvoiceDetail("Gửi xe", new BigDecimal("2"), new BigDecimal("100000"), 88L)));
+
+        when(contractRepository.findByIdAndTenantId(1L, tenantId)).thenReturn(Optional.of(contract));
+        when(contractRepository.findById(1L)).thenReturn(Optional.of(contract));
+        when(contractRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(roomRepository.findById(10L)).thenReturn(Optional.of(room));
+        when(serviceUsageRepository.findBillableByRoomId(10L)).thenReturn(List.of(usage));
+        when(rentalServiceRepository.findByIdAndMotelId(88L, 99L)).thenReturn(Optional.of(service));
+        when(servicePricingRepository.findCurrentByServiceId(eq(88L), any(LocalDate.class))).thenReturn(Optional.empty());
+        when(invoiceRepository.save(any(Invoice.class))).thenAnswer(inv -> {
+            Invoice invoice = inv.getArgument(0);
+            invoice.setId(100L);
+            return invoice;
+        });
+
+        // 15/30 days: rent 1,500,000 + parking 2 x 100,000 / 2 = 100,000
+        var result = settlementService.confirmSettlement(new com.roomrental.modules.finance.application.dto.SettlementConfirmCommand(
+                1L, LocalDate.of(2026, 6, 15), null, null, List.of()));
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<InvoiceDetail>> captor = ArgumentCaptor.forClass(List.class);
+        verify(invoiceDetailRepository).saveAll(captor.capture());
+        BigDecimal linesAsStoredInDb = captor.getValue().stream()
+                .map(d -> d.getQuantity().multiply(d.getUnitPrice()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        assertThat(result.settlementInvoice().totalAmount()).isEqualByComparingTo("1600000");
+        assertThat(linesAsStoredInDb).isEqualByComparingTo("1600000");
+        assertThat(captor.getValue()).anySatisfy(d -> assertThat(d.getDescription()).isEqualTo("Gửi xe (tính 15/30 ngày)"));
+        assertThat(result.settlementInvoice().remainingAmount()).isEqualByComparingTo("600000");
+        assertThat(result.contractStatus()).isEqualTo("PENDING_LIQUIDATION");
+    }
 }

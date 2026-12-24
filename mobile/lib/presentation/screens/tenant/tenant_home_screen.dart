@@ -61,7 +61,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen> {
         : '0';
 
     final invoiceAmountStr = _unpaidInvoice != null
-        ? _unpaidInvoice!.totalAmount.toStringAsFixed(0).replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]}.')
+        ? _unpaidInvoice!.debt.toStringAsFixed(0).replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]}.')
         : '0';
 
     return RefreshIndicator(

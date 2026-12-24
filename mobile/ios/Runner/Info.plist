@@ -26,6 +26,10 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Ứng dụng cần camera để chụp ảnh CCCD, đồng hồ điện nước và sự cố.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Ứng dụng cần thư viện ảnh để chọn ảnh CCCD, đồng hồ điện nước và sự cố.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

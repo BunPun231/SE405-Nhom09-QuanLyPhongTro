@@ -539,6 +539,11 @@ public class SettlementService {
                 
                 for (InvoiceDetail d : det) {
                     BigDecimal proRated = d.getLineTotal().multiply(BigDecimal.valueOf(daysLived)).divide(BigDecimal.valueOf(daysInMonth), 0, java.math.RoundingMode.HALF_UP);
+                    // line_total is generated in the DB as quantity * unit_price, so the prorated amount has to be
+                    // stored as the unit price; otherwise the lines show full price and do not add up to the total.
+                    d.setDescription(String.format("%s (tính %d/%d ngày)", d.getDescription(), daysLived, daysInMonth));
+                    d.setQuantity(BigDecimal.ONE);
+                    d.setUnitPrice(proRated);
                     d.setLineTotal(proRated);
                     finalUtilities = finalUtilities.add(proRated);
                     utilityDetails.add(d);
