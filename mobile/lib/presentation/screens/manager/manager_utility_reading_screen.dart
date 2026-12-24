@@ -3,6 +3,7 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/services/invoice_service.dart';
 import '../../../core/services/motel_service.dart';
 import '../../../core/services/service_service.dart';
+import '../../widgets/proof_image.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Data models for the room×service matrix
@@ -218,28 +219,24 @@ class _ManagerUtilityReadingScreenState extends State<ManagerUtilityReadingScree
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg), backgroundColor: success ? AppColors.success : null, behavior: SnackBarBehavior.floating, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))));
   }
 
-  void _showImageLightbox(String url) {
-    showDialog(context: context, builder: (ctx) => Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      child: Padding(padding: const EdgeInsets.all(16), child: Column(mainAxisSize: MainAxisSize.min, children: [
-        const Text('Minh chứng chỉ số', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-        const SizedBox(height: 12),
-        ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.network(url, fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Icon(Icons.broken_image, size: 80))),
-        const SizedBox(height: 12),
-        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Đóng')),
-      ])),
-    ));
-  }
+  void _showImageLightbox(String url) => showProofImage(context, url, title: 'Minh chứng chỉ số');
 
   void _showSubmitReadingSheet(int roomId, String roomNumber) {
     final rowData = _tableData.firstWhere((r) => r.roomId == roomId);
     final ctrls = <int, TextEditingController>{};
+    // Mỗi lần lưu tạo một bản ghi mới, nên giữ ảnh khách đã gửi để không bị mất khi quản lý chốt số.
+    final images = <int, String?>{};
     for (final cell in rowData.services) {
       ctrls[cell.serviceId] = TextEditingController(text: cell.currentReading?.newReading?.toStringAsFixed(0) ?? '');
+      images[cell.serviceId] = cell.currentReading?.imageUrl;
     }
+    final saved = <int>{};
+    bool saving = false;
+    String? error;
+
     showModalBottomSheet(
       context: context, isScrollControlled: true, backgroundColor: Colors.transparent,
-      builder: (ctx) => Padding(
+      builder: (_) => StatefulBuilder(builder: (ctx, setSheetState) => Padding(
         padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
         child: Container(
           decoration: const BoxDecoration(color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
@@ -257,7 +254,7 @@ class _ManagerUtilityReadingScreenState extends State<ManagerUtilityReadingScree
             ]),
             const SizedBox(height: 20),
             ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.4),
+              constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.45),
               child: SingleChildScrollView(child: Column(children: rowData.services.map((cell) {
                 final approved = cell.currentReading?.status == 'APPROVED';
                 final isElectric = cell.serviceName.toLowerCase().contains('điện');
@@ -304,36 +301,81 @@ class _ManagerUtilityReadingScreenState extends State<ManagerUtilityReadingScree
                           ),
                         ])),
                       ]),
+                    if (!approved) ...[
+                      const SizedBox(height: 10),
+                      ProofImageField(
+                        label: 'Ảnh đồng hồ',
+                        value: images[cell.serviceId],
+                        maxSize: 900,
+                        onChanged: (v) => setSheetState(() => images[cell.serviceId] = v),
+                      ),
+                    ],
                   ]),
                 );
               }).toList())),
             ),
+            if (error != null) ...[
+              const SizedBox(height: 10),
+              Text(error!, style: const TextStyle(fontSize: 12, color: AppColors.danger)),
+            ],
             const SizedBox(height: 20),
             Row(children: [
-              Expanded(child: TextButton(onPressed: () { Navigator.pop(ctx); for (final c in ctrls.values) c.dispose(); }, style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: Color(0xFFE2E8F0)))), child: const Text('Hủy', style: TextStyle(color: AppColors.textSecondaryLight, fontWeight: FontWeight.w600)))),
+              Expanded(child: TextButton(onPressed: saving ? null : () => Navigator.pop(ctx), style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: Color(0xFFE2E8F0)))), child: const Text('Hủy', style: TextStyle(color: AppColors.textSecondaryLight, fontWeight: FontWeight.w600)))),
               const SizedBox(width: 12),
               Expanded(flex: 2, child: ElevatedButton(
-                onPressed: () async {
-                  Navigator.pop(ctx);
-                  bool submitted = false;
+                onPressed: saving ? null : () async {
+                  final toSave = <_RoomServiceCell, double>{};
                   for (final cell in rowData.services) {
-                    if (cell.currentReading?.status == 'APPROVED') continue;
-                    final val = double.tryParse(ctrls[cell.serviceId]?.text ?? '');
-                    if (val == null) continue;
-                    if (val < cell.oldReading) { _showSnack('Chỉ số ${cell.serviceName} phải >= đầu kỳ!'); return; }
-                    submitted = true;
-                    try { await MeterReadingService.submit(roomId: roomId, serviceId: cell.serviceId, billingMonth: '$_billingMonth-01', newReading: val); } catch (e) { if (mounted) _showSnack('Lỗi ${cell.serviceName}: $e'); }
+                    if (cell.currentReading?.status == 'APPROVED' || saved.contains(cell.serviceId)) continue;
+                    final val = double.tryParse(ctrls[cell.serviceId]!.text.trim());
+                    if (val == null) {
+                      if (images[cell.serviceId] == null) continue;
+                      setSheetState(() => error = 'Vui lòng nhập chỉ số ${cell.serviceName} cho ảnh đã chọn!');
+                      return;
+                    }
+                    if (val < cell.oldReading) {
+                      setSheetState(() => error = 'Chỉ số ${cell.serviceName} phải >= đầu kỳ!');
+                      return;
+                    }
+                    toSave[cell] = val;
                   }
-                  for (final c in ctrls.values) c.dispose();
-                  if (submitted) { _fetchData(); _showSnack('Đã lưu chỉ số!', success: true); } else { _showSnack('Vui lòng nhập ít nhất một chỉ số!'); }
+                  if (toSave.isEmpty) {
+                    setSheetState(() => error = 'Vui lòng nhập ít nhất một chỉ số!');
+                    return;
+                  }
+
+                  // Chỉ đóng form khi lưu xong hết, để lỗi mạng không làm mất ảnh vừa chụp.
+                  setSheetState(() { saving = true; error = null; });
+                  final errors = <String>[];
+                  for (final entry in toSave.entries) {
+                    final cell = entry.key;
+                    try {
+                      await MeterReadingService.submit(
+                        roomId: roomId, serviceId: cell.serviceId, billingMonth: '$_billingMonth-01',
+                        newReading: entry.value, readingImageUrl: images[cell.serviceId],
+                      );
+                      saved.add(cell.serviceId);
+                    } catch (e) {
+                      errors.add('${cell.serviceName}: $e');
+                    }
+                  }
+                  if (mounted) _fetchData();
+                  if (errors.isEmpty) {
+                    if (ctx.mounted) Navigator.pop(ctx);
+                    _showSnack('Đã lưu chỉ số!', success: true);
+                  } else if (ctx.mounted) {
+                    setSheetState(() { saving = false; error = 'Chưa lưu được ${errors.join('\n')}'; });
+                  } else {
+                    _showSnack('Chưa lưu được ${errors.join('\n')}');
+                  }
                 },
                 style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 14), elevation: 0, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
-                child: const Text('Lưu tất cả', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                child: Text(saving ? 'Đang lưu...' : 'Lưu tất cả', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
               )),
             ]),
           ]),
         ),
-      ),
+      )),
     );
   }
 
@@ -618,7 +660,7 @@ class _TinderReviewSheetState extends State<_TinderReviewSheet> {
             Text('Kỳ: ${cur.reading.billingMonth.length >= 7 ? cur.reading.billingMonth.substring(0, 7) : cur.reading.billingMonth}', style: const TextStyle(fontSize: 12, color: AppColors.textSecondaryLight)),
             const SizedBox(height: 12),
             if (cur.reading.imageUrl != null)
-              GestureDetector(onTap: () => widget.onShowImage(cur.reading.imageUrl!), child: ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.network(cur.reading.imageUrl!, height: 140, width: double.infinity, fit: BoxFit.cover, errorBuilder: (_, __, ___) => Container(height: 80, decoration: BoxDecoration(color: const Color(0xFFE2E8F0), borderRadius: BorderRadius.circular(12)), child: const Center(child: Icon(Icons.broken_image, color: AppColors.textSecondaryLight))))))
+              GestureDetector(onTap: () => widget.onShowImage(cur.reading.imageUrl!), child: ClipRRect(borderRadius: BorderRadius.circular(12), child: ProofImage(cur.reading.imageUrl!, height: 140)))
             else
               Container(height: 80, decoration: BoxDecoration(color: const Color(0xFFE2E8F0), borderRadius: BorderRadius.circular(12)), child: const Center(child: Column(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.image_not_supported_outlined, size: 28, color: AppColors.textSecondaryLight), SizedBox(height: 4), Text('Không có ảnh minh chứng', style: TextStyle(fontSize: 11, color: AppColors.textSecondaryLight))]))),
             const SizedBox(height: 14),

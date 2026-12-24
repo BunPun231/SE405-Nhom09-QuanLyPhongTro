@@ -58,8 +58,12 @@ class InvoiceResult {
   final double totalAmount;
   final double paidAmount;
   final double balanceDeduction;
+
+  /// Số tiền còn phải đóng sau khi trừ phần đã thu và tiền cọc/số dư đã khấu trừ.
+  /// Luôn dùng giá trị này để thu tiền; `totalAmount - paidAmount` thu thừa đúng bằng khoản đã khấu trừ.
+  final double remainingAmount;
   final String status; // PENDING | PARTIAL | PAID | VOID
-  final String invoiceType;
+  final String invoiceType; // MONTHLY | SETTLEMENT
   final String? cancelReason;
   final String? dueDate;
   final String? calculationSnapshot;
@@ -75,13 +79,32 @@ class InvoiceResult {
     required this.totalAmount,
     required this.paidAmount,
     required this.balanceDeduction,
+    double? remainingAmount,
     required this.status,
     required this.invoiceType,
     this.cancelReason,
     this.dueDate,
     this.calculationSnapshot,
     required this.details,
-  });
+  }) : remainingAmount = remainingAmount ?? totalAmount - paidAmount - balanceDeduction;
+
+  bool get isSettlement => invoiceType == 'SETTLEMENT';
+
+  /// Còn phải thu tiền.
+  bool get isUnpaid => status == 'PENDING' || status == 'PARTIAL';
+
+  double get debt => isUnpaid && remainingAmount > 0 ? remainingAmount : 0;
+
+  /// Số tiền nên hiện trên thẻ hóa đơn: phần còn phải đóng, hoặc tổng tiền khi không còn phải thu.
+  double get displayAmount => isUnpaid ? debt : totalAmount;
+
+  /// Tỷ lệ đã thu trên số tiền khách thực phải đóng (đã trừ cọc/số dư).
+  double get paidRatio {
+    final payable = totalAmount - balanceDeduction;
+    return payable > 0 ? (paidAmount / payable).clamp(0, 1).toDouble() : 1;
+  }
+
+  String get deductionLabel => isSettlement ? 'Khấu trừ tiền cọc' : 'Khấu trừ số dư / tiền cọc';
 
   factory InvoiceResult.fromJson(Map<String, dynamic> json) {
     return InvoiceResult(
@@ -94,6 +117,7 @@ class InvoiceResult {
       totalAmount: (json['totalAmount'] as num?)?.toDouble() ?? 0,
       paidAmount: (json['paidAmount'] as num?)?.toDouble() ?? 0,
       balanceDeduction: (json['balanceDeduction'] as num?)?.toDouble() ?? 0,
+      remainingAmount: (json['remainingAmount'] as num?)?.toDouble(),
       status: json['status'] ?? 'PENDING',
       invoiceType: json['invoiceType'] ?? '',
       cancelReason: json['cancelReason'],
@@ -197,10 +221,11 @@ class InvoiceService {
   }
 
   /// UC74: List invoices — GET /api/v1/invoices
-  static Future<PageResponse<InvoiceResult>> list({int? motelId, String? status, int page = 0, int size = 50}) async {
+  static Future<PageResponse<InvoiceResult>> list({int? motelId, String? status, String? billingMonth, int page = 0, int size = 50}) async {
     final data = await ApiClient.get('/api/v1/invoices', params: {
       if (motelId != null) 'motelId': motelId,
       if (status != null) 'status': status,
+      if (billingMonth != null) 'billingMonth': billingMonth,
       'page': page,
       'size': size,
     });
@@ -306,7 +331,7 @@ class MeterReadingService {
 
   /// Bulk approve — POST /api/v1/meter-readings/bulk-approve
   static Future<void> bulkApprove(List<int> ids) async {
-    await ApiClient.post('/api/v1/meter-readings/bulk-approve', body: {'ids': ids});
+    await ApiClient.post('/api/v1/meter-readings/bulk-approve', body: ids);
   }
 }
 

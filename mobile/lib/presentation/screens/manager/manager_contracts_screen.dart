@@ -32,6 +32,9 @@ class _ManagerContractsScreenState extends State<ManagerContractsScreen> {
   Map<int, RoomResult> _rooms = {};
   Map<int, String> _motelNames = {};
 
+  /// motelId -> % tiền cọc đã đặt ở khu trọ.
+  Map<int, double?> _depositPercents = {};
+
   Future<void> _loadContracts() async {
     setState(() => _isLoading = true);
     try {
@@ -53,8 +56,10 @@ class _ManagerContractsScreenState extends State<ManagerContractsScreen> {
       final motels = (await MotelService.list(size: 100)).content;
       final rooms = <int, RoomResult>{};
       final names = <int, String>{};
+      final percents = <int, double?>{};
       for (final m in motels) {
         names[m.id] = m.name;
+        percents[m.id] = m.depositPercent;
         final page = await RoomService.list(m.id, size: 200);
         for (final r in page.content) {
           rooms[r.id] = r;
@@ -62,6 +67,7 @@ class _ManagerContractsScreenState extends State<ManagerContractsScreen> {
       }
       _rooms = rooms;
       _motelNames = names;
+      _depositPercents = percents;
     } catch (_) {
       // Không tải được phòng thì vẫn hiển thị hợp đồng, dùng "Phòng <id>" thay thế.
     }
@@ -71,6 +77,8 @@ class _ManagerContractsScreenState extends State<ManagerContractsScreen> {
     final r = _rooms[roomId];
     return r != null ? 'P.${r.roomNumber}' : 'Phòng $roomId';
   }
+
+  static String _percentText(double v) => v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toString();
 
   static const _contractStatusText = {
     'ACTIVE': 'Đang hiệu lực',
@@ -753,8 +761,11 @@ class _ManagerContractsScreenState extends State<ManagerContractsScreen> {
   // ============ THANH LÝ HỢP ĐỒNG (TÍNH QUYẾT TOÁN -> XÁC NHẬN) ============
   // Giống luồng trên web: bước 1 nhập ngày dọn đi, chỉ số cuối, đền bù hư hại;
   // bước 2 xem kết quả quyết toán rồi mới xác nhận thanh lý.
+  // Hợp đồng "Chờ thanh lý" đã xuất hóa đơn tất toán thì hiện đúng hóa đơn đó, không tính lại:
+  // tính lại sẽ cộng chính hóa đơn tất toán vào nợ cũ và ra sai số tiền.
   void _showSettlementSheet(ContractResult c) {
-    final moveOutCtrl = TextEditingController(text: DateTime.now().toIso8601String().substring(0, 10));
+    final moveOutCtrl =
+        TextEditingController(text: c.intendedMoveOutDate ?? DateTime.now().toIso8601String().substring(0, 10));
     final electricCtrl = TextEditingController();
     final waterCtrl = TextEditingController();
     final damages = <DamageItemInput>[];
@@ -763,6 +774,8 @@ class _ManagerContractsScreenState extends State<ManagerContractsScreen> {
 
     int step = 1;
     bool loading = false;
+    bool checkedExisting = c.status != 'PENDING_LIQUIDATION';
+    bool checkingExisting = false;
     String? error;
     SettlementCalcResult? result;
 
@@ -787,6 +800,25 @@ class _ManagerContractsScreenState extends State<ManagerContractsScreen> {
       backgroundColor: Colors.transparent,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) {
+          Future<void> loadExisting() async {
+            checkingExisting = true;
+            try {
+              final existing = await ContractService.getSettlement(c.id);
+              if (!ctx.mounted) return;
+              setSheetState(() {
+                checkingExisting = false;
+                checkedExisting = true;
+                result = existing;
+                if (existing != null) step = 2;
+              });
+            } catch (e) {
+              if (!ctx.mounted) return;
+              setSheetState(() { checkingExisting = false; error = _errMsg(e); });
+            }
+          }
+
+          if (!checkedExisting && !checkingExisting && error == null) loadExisting();
+
           Future<void> calculate() async {
             setSheetState(() { loading = true; error = null; });
             try {
@@ -806,7 +838,7 @@ class _ManagerContractsScreenState extends State<ManagerContractsScreen> {
           Future<void> confirm() async {
             setSheetState(() { loading = true; error = null; });
             try {
-              await ContractService.confirmSettlement(
+              final done = await ContractService.confirmSettlement(
                 contractId: c.id,
                 moveOutDate: moveOutCtrl.text.trim(),
                 finalElectricReading: double.tryParse(electricCtrl.text.trim()),
@@ -817,7 +849,14 @@ class _ManagerContractsScreenState extends State<ManagerContractsScreen> {
               _loadContracts();
               if (mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Đã thanh lý hợp đồng thành công!'), backgroundColor: AppColors.success),
+                  SnackBar(
+                    content: Text(done.awaitingPayment
+                        ? 'Đã tạo hóa đơn tất toán. Khách cần đóng thêm ${money(done.remainingAmount)}, thu đủ thì hợp đồng mới được thanh lý.'
+                        : done.refundAmount > 0
+                            ? 'Đã thanh lý hợp đồng. Hoàn lại khách ${money(done.refundAmount)} tiền cọc.'
+                            : 'Đã thanh lý hợp đồng thành công!'),
+                    backgroundColor: done.awaitingPayment ? AppColors.warning : AppColors.success,
+                  ),
                 );
               }
             } catch (e) {
@@ -830,8 +869,9 @@ class _ManagerContractsScreenState extends State<ManagerContractsScreen> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(label, style: const TextStyle(fontSize: 13, color: AppColors.textSecondaryLight)),
-                    Text(money(v), style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: color ?? const Color(0xFF1E293B))),
+                    Expanded(child: Text(label, style: const TextStyle(fontSize: 13, color: AppColors.textSecondaryLight))),
+                    const SizedBox(width: 12),
+                    Text('${v < 0 ? '-' : ''}${money(v)}', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: color ?? const Color(0xFF1E293B))),
                   ],
                 ),
               );
@@ -880,7 +920,16 @@ class _ManagerContractsScreenState extends State<ManagerContractsScreen> {
                         ),
                         child: Text(error!, style: const TextStyle(fontSize: 12, color: AppColors.danger)),
                       ),
-                    if (step == 1) ...[
+                    if (!checkedExisting)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 24),
+                        child: Center(
+                          child: checkingExisting
+                              ? const CircularProgressIndicator(strokeWidth: 2)
+                              : TextButton(onPressed: () => setSheetState(() => error = null), child: const Text('Thử lại')),
+                        ),
+                      )
+                    else if (step == 1) ...[
                       _buildField('Ngày chuyển đi *', moveOutCtrl, '2026-12-31', Icons.event_outlined),
                       const SizedBox(height: 14),
                       Row(
@@ -963,6 +1012,62 @@ class _ManagerContractsScreenState extends State<ManagerContractsScreen> {
                             ),
                           ),
                         ],
+                      ),
+                    ] else if (result!.settlementInvoiceId != null) ...[
+                      Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: AppColors.primary.withValues(alpha: 0.05),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: AppColors.primary.withValues(alpha: 0.15)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Hóa đơn tất toán #${result!.settlementInvoiceId}',
+                                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+                            const SizedBox(height: 8),
+                            for (final line in result!.details) resultRow(line.description, line.amount),
+                            const Divider(height: 20),
+                            resultRow('Tổng tiền hóa đơn', result!.totalAmount),
+                            resultRow('Khấu trừ tiền cọc', -result!.balanceDeduction, color: AppColors.success),
+                            if (result!.remainingAmount > 0)
+                              resultRow('Khách cần đóng thêm', result!.remainingAmount, color: AppColors.danger)
+                            else
+                              const Padding(
+                                padding: EdgeInsets.only(top: 4),
+                                child: Text('Hóa đơn đã thu đủ.',
+                                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: AppColors.success)),
+                              ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        result!.remainingAmount > 0
+                            ? 'Hãy thu đủ hóa đơn này ở mục Hóa đơn. Thu đủ thì hợp đồng tự được thanh lý.'
+                            : 'Bạn có thể xác nhận để hoàn tất thanh lý hợp đồng.',
+                        style: const TextStyle(fontSize: 12, color: AppColors.textSecondaryLight),
+                      ),
+                      const SizedBox(height: 18),
+                      SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton(
+                          onPressed: loading ? null : (result!.remainingAmount > 0 ? () => Navigator.pop(ctx) : confirm),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: result!.remainingAmount > 0 ? AppColors.primary : AppColors.success,
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                          ),
+                          child: Text(
+                              loading
+                                  ? 'Đang xử lý...'
+                                  : result!.remainingAmount > 0
+                                      ? 'Đóng'
+                                      : 'Xác nhận hoàn tất tất toán',
+                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
+                        ),
                       ),
                     ] else ...[
                       Container(
@@ -1100,8 +1205,8 @@ class _ManagerContractsScreenState extends State<ManagerContractsScreen> {
         return byMotel != 0 ? byMotel : a.roomNumber.compareTo(b.roomNumber);
       });
     RoomResult? selectedRoom;
-    final rentPriceCtrl = TextEditingController(text: '3500000');
-    final depositCtrl = TextEditingController(text: '3500000');
+    final rentPriceCtrl = TextEditingController();
+    final depositCtrl = TextEditingController();
     final startCtrl = TextEditingController(text: DateTime.now().toIso8601String().substring(0, 10));
     final endCtrl = TextEditingController(text: DateTime.now().add(const Duration(days: 365)).toIso8601String().substring(0, 10));
     final phoneCtrl = TextEditingController();
@@ -1187,10 +1292,11 @@ class _ManagerContractsScreenState extends State<ManagerContractsScreen> {
                           .toList(),
                       onChanged: (val) => setCreateState(() {
                         selectedRoom = val;
-                        if (val != null && val.basePrice > 0) {
-                          rentPriceCtrl.text = val.basePrice.toStringAsFixed(0);
-                          depositCtrl.text = val.basePrice.toStringAsFixed(0);
-                        }
+                        final price = val?.basePrice ?? 0;
+                        rentPriceCtrl.text = price > 0 ? price.toStringAsFixed(0) : '';
+                        depositCtrl.text = price > 0
+                            ? ContractService.defaultDeposit(price, _depositPercents[val!.motelId]).toStringAsFixed(0)
+                            : '';
                       }),
                     ),
                   const SizedBox(height: 14),
@@ -1268,6 +1374,13 @@ class _ManagerContractsScreenState extends State<ManagerContractsScreen> {
                       Expanded(child: _buildField('Tiền cọc (đ) *', depositCtrl, '3500000', Icons.shield_outlined, inputType: TextInputType.number)),
                     ],
                   ),
+                  if (selectedRoom != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      'Tiền cọc gợi ý bằng ${_percentText(_depositPercents[selectedRoom!.motelId] ?? 100)}% giá thuê, theo cài đặt của khu trọ.',
+                      style: const TextStyle(fontSize: 11, color: AppColors.textSecondaryLight),
+                    ),
+                  ],
                   const SizedBox(height: 14),
 
                   Row(
