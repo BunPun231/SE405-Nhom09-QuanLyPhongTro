@@ -82,7 +82,7 @@ public class MaintenanceService {
                         String url = cloudinaryService.uploadImage(file, "maintenance/before");
                         if (url != null) imageUrls.add(url);
                     } catch (IOException e) {
-                        throw BaseException.badRequest("Failed to upload image: " + e.getMessage());
+                        throw BaseException.badRequest("Không tải được ảnh lên. Vui lòng thử lại.");
                     }
                 }
             }
@@ -170,7 +170,7 @@ public class MaintenanceService {
                         String url = cloudinaryService.uploadImage(file, "maintenance/after");
                         if (url != null) afterUrls.add(url);
                     } catch (IOException e) {
-                        throw BaseException.badRequest("Failed to upload after image: " + e.getMessage());
+                        throw BaseException.badRequest("Không tải được ảnh sau sửa chữa lên. Vui lòng thử lại.");
                     }
                 }
             }

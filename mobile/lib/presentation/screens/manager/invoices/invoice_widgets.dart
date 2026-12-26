@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/invoice_service.dart';
+import '../../../../core/utils/error_text.dart';
 
 /// Màu chữ trạng thái đậm, đủ tương phản trên nền nhạt (DESIGN.md: Tint-Not-Fill).
 class InvoiceTones {
@@ -349,7 +350,7 @@ void showInvoiceSnack(BuildContext context, String message, {bool error = false}
   );
 }
 
-String cleanError(Object e) => e.toString().replaceFirst('Exception: ', '');
+String cleanError(Object e) => errorText(e);
 
 /// Hộp chọn tháng (kỳ hóa đơn). Trả về ngày 1 của tháng được chọn, hoặc null nếu hủy.
 Future<DateTime?> pickBillingMonth(BuildContext context, {DateTime? initial}) {

@@ -16,6 +16,7 @@ class TenantContractScreen extends StatefulWidget {
 
 class _TenantContractScreenState extends State<TenantContractScreen> {
   List<ContractResult> _contracts = [];
+  Map<int, ContractDetailResult> _details = {};
   bool _isLoading = true;
   String? _error;
 
@@ -37,7 +38,20 @@ class _TenantContractScreenState extends State<TenantContractScreen> {
         final r = rank(a).compareTo(rank(b));
         return r != 0 ? r : b.startDate.compareTo(a.startDate);
       });
-      if (mounted) setState(() => _contracts = res);
+      // Danh sách chỉ có mã phòng: lấy chi tiết để hiện tên phòng như bản web.
+      final details = await Future.wait(res.map((c) => ContractService.getDetail(c.id)
+          .then<ContractDetailResult?>((d) => d)
+          .catchError((_) => null)));
+      final rooms = <int, ContractDetailResult>{
+        for (final d in details)
+          if (d != null) d.id: d,
+      };
+      if (mounted) {
+        setState(() {
+          _contracts = res;
+          _details = rooms;
+        });
+      }
     } catch (e) {
       if (mounted) setState(() => _error = Fmt.errorText(e));
     } finally {
@@ -84,6 +98,13 @@ class _TenantContractScreenState extends State<TenantContractScreen> {
 
   Widget _card(ContractResult c) {
     final tone = contractTone(c.status, c.endDate);
+    final detail = _details[c.id];
+    final room = detail?.roomNumber?.trim();
+    final title = room == null || room.isEmpty ? 'Hợp đồng ${c.displayCode}' : 'Phòng $room';
+    final subtitle = [
+      if (room != null && room.isNotEmpty) c.displayCode,
+      if (detail?.motelName != null) detail!.motelName!,
+    ].join(' · ');
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Material(
@@ -106,9 +127,19 @@ class _TenantContractScreenState extends State<TenantContractScreen> {
                 Row(
                   children: [
                     Expanded(
-                      child: Text(
-                        'Hợp đồng ${c.displayCode}',
-                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: ContractTokens.heading),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            title,
+                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: ContractTokens.heading),
+                          ),
+                          if (subtitle.isNotEmpty)
+                            Text(
+                              subtitle,
+                              style: const TextStyle(fontSize: 12, color: AppColors.textSecondaryLight, fontWeight: FontWeight.w600),
+                            ),
+                        ],
                       ),
                     ),
                     StatusBadge(label: contractStatusText(c.status, c.endDate), tone: tone),

@@ -132,7 +132,7 @@ public class MotelService {
         }
         if (command.totalFloors() != null) {
             if (command.totalFloors() < 1) {
-                throw BaseException.badRequest("totalFloors must be at least 1");
+                throw BaseException.badRequest("Số tầng phải từ 1 trở lên");
             }
             motel.setTotalFloors(command.totalFloors());
         }
@@ -260,7 +260,7 @@ public class MotelService {
             motel.setBankConfig(jsonConfig);
             motelRepository.save(motel);
         } catch (Exception e) {
-            throw new BaseException(HttpStatus.INTERNAL_SERVER_ERROR, "JSON_ERROR", "Failed to construct bank configuration");
+            throw new BaseException(HttpStatus.INTERNAL_SERVER_ERROR, "JSON_ERROR", "Không lưu được cấu hình ngân hàng. Vui lòng thử lại.");
         }
     }
 
@@ -305,14 +305,14 @@ public class MotelService {
 
     private void validateBillingCycleDay(Integer billingCycleDay) {
         if (billingCycleDay < 1 || billingCycleDay > 28) {
-            throw BaseException.badRequest("billingCycleDay must be between 1 and 28");
+            throw BaseException.badRequest("Ngày chốt hóa đơn phải từ 1 đến 28");
         }
     }
 
     private void validateDepositPercent(java.math.BigDecimal depositPercent) {
         if (depositPercent.compareTo(java.math.BigDecimal.ZERO) < 0
                 || depositPercent.compareTo(new java.math.BigDecimal("100")) > 0) {
-            throw BaseException.badRequest("depositPercent must be between 0 and 100");
+            throw BaseException.badRequest("Tỷ lệ cọc phải từ 0 đến 100%");
         }
     }
 }

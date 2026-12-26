@@ -116,7 +116,7 @@ class _ContractDetailScreenState extends State<ContractDetailScreen> {
     return Scaffold(
       backgroundColor: AppColors.backgroundLight,
       appBar: AppBar(
-        title: Text(_c?.displayCode ?? 'Chi tiết hợp đồng'),
+        title: Text(_c == null ? 'Chi tiết hợp đồng' : 'Hợp đồng · ${_roomTitle(_c!)}'),
         actions: [
           if (widget.isManager && _c != null)
             IconButton(
@@ -166,15 +166,22 @@ class _ContractDetailScreenState extends State<ContractDetailScreen> {
     );
   }
 
+  /// Tiêu đề theo tên phòng như bản web; mã hợp đồng chỉ là thông tin phụ.
+  String _roomTitle(ContractDetailResult c) {
+    final room = c.roomNumber?.trim();
+    return room == null || room.isEmpty ? 'Phòng chưa rõ' : 'Phòng $room';
+  }
+
   Widget _header(ContractDetailResult c) {
     final tone = contractTone(c.status, c.endDate);
     return SectionCard(
-      title: 'Phòng ${c.roomNumber ?? '#${c.roomId}'}',
+      title: _roomTitle(c),
       icon: Icons.meeting_room_outlined,
       trailing: StatusBadge(label: contractStatusText(c.status, c.endDate), tone: tone),
       child: Column(
         children: [
           InfoRow(label: 'Khu trọ', value: c.motelName ?? '—'),
+          InfoRow(label: 'Mã hợp đồng', value: c.displayCode),
           InfoRow(label: 'Người đứng tên', value: c.primaryResidentFullName ?? 'Khách thuê'),
           InfoRow(label: 'Số điện thoại', value: _maskPhone(c.primaryResidentPhone)),
           InfoRow(label: 'Số người ở', value: '${c.residentUserIds.isEmpty ? 1 : c.residentUserIds.length} người'),

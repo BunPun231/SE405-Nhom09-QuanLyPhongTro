@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/utils/error_text.dart';
 
 /// Bảng màu chữ trạng thái đậm (đủ tương phản trên nền tint) cho module Khách thuê.
 class TenantTone {
@@ -558,7 +559,4 @@ class TenantEmptyState extends StatelessWidget {
 }
 
 /// Lấy thông báo lỗi gọn từ Exception của ApiClient.
-String tenantErrorText(Object e) {
-  final s = e.toString();
-  return s.startsWith('Exception: ') ? s.substring(11) : s;
-}
+String tenantErrorText(Object e) => errorText(e);

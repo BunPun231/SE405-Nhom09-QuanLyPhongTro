@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { Gauge, RefreshCw, AlertCircle, CheckCircle2, XCircle, Camera, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useNavigate } from "react-router-dom";
@@ -20,6 +20,14 @@ const STATUS_BADGE: Record<string, React.ReactNode> = {
   APPROVED: <Badge variant="success">Đã duyệt</Badge>,
   REJECTED: <Badge variant="danger">Từ chối</Badge>,
 };
+
+const METERED_CHARGE_TYPES = ["METERED", "TIERED", "PER_QUANTITY", "PER_INDEX"];
+const IDLE_ROOM_STATUSES: string[] = ["EMPTY", "AVAILABLE", "OUT_OF_BUSINESS"];
+
+/** Dịch vụ tính tiền theo chỉ số (điện, nước...) — cần ghi chỉ số hằng tháng. */
+function isMeteredService(s: ServiceResult): boolean {
+  return METERED_CHARGE_TYPES.includes(s.chargeType);
+}
 
 interface ServiceInput {
   newReading: string;
@@ -541,6 +549,9 @@ export function MeterReadingPage() {
   const [rooms, setRooms] = useState<RoomResult[]>([]);
   const [services, setServices] = useState<ServiceResult[]>([]);
   const [readings, setReadings] = useState<MeterReadingResult[]>([]);
+  // Dịch vụ tính theo chỉ số mà từng phòng đã đăng ký (roomId → serviceId).
+  // Phòng không có trong map: chưa tải được danh sách, tạm hiện mọi dịch vụ.
+  const [roomServiceIds, setRoomServiceIds] = useState<Record<number, Set<number>>>({});
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -560,6 +571,14 @@ export function MeterReadingPage() {
   const [bulkLoading, setBulkLoading] = useState(false);
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
 
+  // Chỉ lượt tải mới nhất của khu trọ đang chọn được ghi kết quả lên bảng: lượt cũ về muộn
+  // (đổi khu trọ khi đang tải, hoặc tải lại sau khi duyệt ở khu trọ trước) bị bỏ qua.
+  const latestLoadRef = useRef(0);
+  const currentMotelIdRef = useRef<number | null>(null);
+  useEffect(() => {
+    currentMotelIdRef.current = selectedMotelId;
+  }, [selectedMotelId]);
+
   // Fetch motels for manager
   useEffect(() => {
     if (isManager) {
@@ -571,6 +590,9 @@ export function MeterReadingPage() {
   }, [isManager]);
 
   const fetchData = useCallback(async () => {
+    if (currentMotelIdRef.current !== selectedMotelId) return;
+    const loadId = ++latestLoadRef.current;
+    const isStale = () => loadId !== latestLoadRef.current;
     setLoading(true);
     try {
       if (isManager) {
@@ -583,18 +605,36 @@ export function MeterReadingPage() {
           serviceService.list(selectedMotelId),
           meterReadingService.list(undefined, undefined, 0, 1000)
         ]);
+        // Chỉ hiện ô ghi điện/nước cho dịch vụ phòng đã đăng ký: tải dịch vụ của các phòng
+        // cần chốt số (phòng đang ở, hoặc đã có chỉ số).
+        const roomsWithReadings = new Set(readingsRes.content.map((r) => r.roomId));
+        const targets = roomsRes.content.filter(
+          (r) => !IDLE_ROOM_STATUSES.includes(r.status) || roomsWithReadings.has(r.id)
+        );
+        const registered: Record<number, Set<number>> = {};
+        for (let i = 0; i < targets.length; i += 8) {
+          if (isStale()) return;
+          await Promise.all(
+            targets.slice(i, i + 8).map(async (room) => {
+              try {
+                const list = await serviceService.listByRoom(selectedMotelId, room.hashid || room.id);
+                registered[room.id] = new Set(list.filter((s) => isMeteredService(s)).map((s) => s.id));
+              } catch {
+                // Không tải được: bỏ trống để bảng tạm hiện mọi dịch vụ của phòng này.
+              }
+            })
+          );
+        }
+        if (isStale()) return;
         setRooms(roomsRes.content);
-        setServices(servicesRes.filter(s =>
-          s.chargeType === "METERED" ||
-          s.chargeType === "TIERED" ||
-          s.chargeType === "PER_QUANTITY" ||
-          s.chargeType === "PER_INDEX"
-        ));
+        setServices(servicesRes.filter(isMeteredService));
         setReadings(readingsRes.content);
+        setRoomServiceIds(registered);
       } else {
         // Tenant view
         // 1. Fetch user's contracts
         const contracts = await contractService.listByResident(user!.id);
+        if (isStale()) return;
         const active = contracts.find(c => c.status === "ACTIVE");
         if (!active) {
           setRooms([]);
@@ -607,6 +647,7 @@ export function MeterReadingPage() {
 
         // 2. Fetch contract detail to get motelId
         const detail = await contractService.getDetail(active.id);
+        if (isStale()) return;
         const motelId = (detail as any).motelId;
         if (!motelId) {
           setRooms([]);
@@ -622,6 +663,7 @@ export function MeterReadingPage() {
           serviceService.listByRoom(motelId, active.roomId),
           meterReadingService.list(active.roomId, undefined, 0, 1000)
         ]);
+        if (isStale()) return;
 
         setRooms([{ id: active.roomId, roomNumber: "của tôi" } as any]);
         setServices(servicesRes.filter(s =>
@@ -634,11 +676,18 @@ export function MeterReadingPage() {
       }
       setError(null);
     } catch (err) {
-      setError(extractError(err));
+      if (!isStale()) setError(extractError(err));
     } finally {
-      setLoading(false);
+      if (!isStale()) setLoading(false);
     }
   }, [selectedMotelId, isManager, user]);
+
+  const handleMotelChange = (motelId: number) => {
+    // Bỏ dữ liệu khu trọ cũ ngay, để các nút duyệt không áp dụng nhầm khi khu trọ mới chưa tải xong.
+    setRooms([]);
+    setError(null);
+    setSelectedMotelId(motelId);
+  };
 
   useEffect(() => {
     fetchData();
@@ -652,8 +701,19 @@ export function MeterReadingPage() {
     for (const room of rooms) {
       if (room.status === "EMPTY" || room.status === "AVAILABLE" || room.status === "OUT_OF_BUSINESS") continue;
 
+      // Chỉ dịch vụ phòng đã đăng ký (giữ dịch vụ đã có chỉ số kỳ này);
+      // phòng không đăng ký dịch vụ tính theo chỉ số nào thì không hiện.
+      const registered = roomServiceIds[room.id];
+      const servicesOfRoom = registered
+        ? services.filter((s) =>
+            registered.has(s.id) ||
+            readings.some((r) => r.roomId === room.id && r.serviceId === s.id && r.billingMonth === targetMonth)
+          )
+        : services;
+      if (servicesOfRoom.length === 0) continue;
+
       const roomServices = [];
-      for (const service of services) {
+      for (const service of servicesOfRoom) {
         const currentReading = readings.find(r =>
           r.roomId === room.id &&
           r.serviceId === service.id &&
@@ -687,7 +747,7 @@ export function MeterReadingPage() {
       });
     }
     return data;
-  }, [rooms, services, readings, billingMonth]);
+  }, [rooms, services, readings, billingMonth, roomServiceIds]);
 
   const pendingReadings = useMemo(() => {
     const list: TinderPendingItem[] = [];
@@ -797,7 +857,7 @@ export function MeterReadingPage() {
               <select
                 id="meter-motel"
                 value={selectedMotelId ?? ""}
-                onChange={(e) => setSelectedMotelId(Number(e.target.value))}
+                onChange={(e) => handleMotelChange(Number(e.target.value))}
                 className={selectClass}
               >
                 {motels.map((m) => (

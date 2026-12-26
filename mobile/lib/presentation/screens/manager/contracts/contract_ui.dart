@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/contract_service.dart';
+import '../../../../core/utils/error_text.dart' as app_error;
 
 /// Token bổ sung theo DESIGN.md (chưa có trong AppColors): màu xác nhận tiền và
 /// các sắc độ đậm cho chữ trạng thái cỡ nhỏ (đủ tương phản trên nền nhạt).
@@ -99,7 +100,7 @@ class Fmt {
     return double.tryParse(digits);
   }
 
-  static String errorText(Object e) => e.toString().replaceFirst('Exception: ', '');
+  static String errorText(Object e) => app_error.errorText(e);
 }
 
 Tone contractTone(String status, String endDate) {

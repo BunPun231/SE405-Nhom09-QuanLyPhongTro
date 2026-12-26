@@ -59,7 +59,7 @@ public class TechnicianService {
         UUID tenantId = SecurityUtils.requireTenantId();
 
         if (userJpaRepository.existsByPhone(command.phone())) {
-            throw new BaseException(HttpStatus.CONFLICT, "PHONE_EXISTS", "Phone already registered");
+            throw new BaseException(HttpStatus.CONFLICT, "PHONE_EXISTS", "Số điện thoại đã được đăng ký");
         }
 
         // Validate assigned motel IDs belong to current tenant

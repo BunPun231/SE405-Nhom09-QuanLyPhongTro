@@ -3,8 +3,8 @@ package com.roomrental.modules.maintenance.interfaces.rest.dto;
 import jakarta.validation.constraints.NotNull;
 
 public record CreateTicketRequest(
-        @NotNull(message = "Room ID is required") Long roomId,
+        @NotNull(message = "Vui lòng chọn phòng") Long roomId,
         String category,
-        @NotNull(message = "Description is required") String description,
+        @NotNull(message = "Vui lòng nhập mô tả") String description,
         String priority
 ) {}

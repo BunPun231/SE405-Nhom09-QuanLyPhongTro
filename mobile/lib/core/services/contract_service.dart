@@ -544,7 +544,7 @@ class ContractService {
   static Future<List<ContractResult>> listMine({bool activeOnly = true}) async {
     final userId = ApiClient.userId;
     if (userId == null || userId.isEmpty) {
-      throw Exception('Missing user session');
+      throw const ApiException(ApiMessages.sessionExpired, statusCode: 401);
     }
     final data = await ApiClient.get('/api/contracts/resident/$userId');
     final contracts = (data as List<dynamic>)

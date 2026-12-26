@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/network/api_exception.dart';
 import '../../../../core/services/resident_service.dart';
 import '../../../../core/utils/media_helper.dart';
 import 'tenant_ui.dart';
@@ -214,14 +215,10 @@ class _TenantFormScreenState extends State<TenantFormScreen> {
   }
 
   String _friendlyError(Object e) {
-    final t = tenantErrorText(e);
-    if (t.contains('Phone already registered') || t.contains('PHONE_EXISTS')) {
+    if (e is ApiException && e.code == 'PHONE_EXISTS') {
       return 'Số điện thoại này đã có tài khoản khác dùng.';
     }
-    if (t.contains('ID card number already exists')) {
-      return 'Số CCCD này đã có trong hồ sơ khác.';
-    }
-    return 'Không lưu được: $t';
+    return 'Không lưu được: ${tenantErrorText(e)}';
   }
 
   void _snack(String msg, Color color) {

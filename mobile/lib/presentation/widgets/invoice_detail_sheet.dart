@@ -298,18 +298,22 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
           const SizedBox(height: 20),
           const SectionLabel('Thanh toán VietQR'),
           VietQrInlinePanel(key: ValueKey('qr-${inv.id}-${inv.remainingAmount}'), invoiceId: inv.id),
-          if (!widget.isManager) ...[
-            const SizedBox(height: 12),
+          const SizedBox(height: 12),
+          if (widget.isManager)
+            // Quản lý: mở mã QR cỡ lớn để khách quét ngay trên máy quản lý và theo dõi tiền về.
+            OutlinedButton.icon(
+              style: InvoiceButtonStyles.outlined(foreground: AppColors.primary),
+              onPressed: () => _openQrSheet(inv),
+              icon: const Icon(Icons.qr_code_2_rounded),
+              label: const Text('Hiện mã QR cho khách quét'),
+            )
+          else
             ElevatedButton.icon(
               style: InvoiceButtonStyles.confirm(),
-              onPressed: () {
-                Navigator.pop(context);
-                VietQrPaymentSheet.show(context, invoiceId: inv.id, onSuccess: widget.onPaymentSuccess ?? widget.onChanged);
-              },
+              onPressed: () => _openQrSheet(inv),
               icon: const Icon(Icons.qr_code_2_rounded),
               label: const Text('Thanh toán VietQR'),
             ),
-          ],
         ],
         if (widget.isManager) ..._managerActions(inv),
         const SizedBox(height: 12),
@@ -321,6 +325,11 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
         ),
       ],
     );
+  }
+
+  void _openQrSheet(InvoiceResult inv) {
+    Navigator.pop(context);
+    VietQrPaymentSheet.show(context, invoiceId: inv.id, onSuccess: widget.onPaymentSuccess ?? widget.onChanged);
   }
 
   List<Widget> _managerActions(InvoiceResult inv) {

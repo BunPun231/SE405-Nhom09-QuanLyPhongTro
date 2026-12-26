@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/meter_reading_service.dart';
+import '../../../../core/utils/error_text.dart';
 
 /// Màu chữ trạng thái cỡ nhỏ: đậm hơn token để đủ tương phản trên nền nhạt.
 class MeterTone {
@@ -498,4 +499,4 @@ class MeterEmptyState extends StatelessWidget {
   }
 }
 
-String meterErrorText(Object e) => e.toString().replaceFirst('Exception: ', '');
+String meterErrorText(Object e) => errorText(e);

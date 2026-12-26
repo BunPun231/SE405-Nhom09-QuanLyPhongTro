@@ -70,7 +70,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             } catch (Exception ex) {
                 response.setStatus(HttpStatus.UNAUTHORIZED.value());
                 response.setContentType("application/json");
-                response.getWriter().write("{\"code\":\"MSG04\",\"message\":\"Invalid token or session expired\"}");
+                response.setCharacterEncoding("UTF-8");
+                response.getWriter().write("{\"code\":\"MSG04\",\"message\":\"Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.\"}");
                 return;
             }
         }

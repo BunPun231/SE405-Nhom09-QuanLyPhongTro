@@ -5,6 +5,7 @@ import '../../../core/services/auth_service.dart';
 import '../../../core/services/contract_service.dart';
 import '../../../core/network/api_client.dart';
 import 'face_register_screen.dart';
+import '../../../core/utils/error_text.dart';
 
 class TenantProfileScreen extends StatefulWidget {
   final VoidCallback? onLogout;
@@ -33,7 +34,11 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
     try {
       final contracts = await ContractService.listMine();
       if (contracts.isNotEmpty) {
-        room = 'Phòng #${contracts.first.roomId}';
+        final detail = await ContractService.getDetail(contracts.first.id)
+            .then<ContractDetailResult?>((d) => d)
+            .catchError((_) => null);
+        final number = detail?.roomNumber;
+        room = number != null && number.isNotEmpty ? 'Phòng $number' : 'Đang thuê phòng';
       }
     } catch (_) {}
 
@@ -215,9 +220,7 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
                             } catch (e) {
                               setModalState(() {
                                 isSubmitting = false;
-                                errorMsg = e
-                                    .toString()
-                                    .replaceFirst('Exception: ', '');
+                                errorMsg = errorText(e);
                               });
                             }
                           },

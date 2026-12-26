@@ -52,7 +52,7 @@ public class MeterReadingController {
             try {
                 imageBytes = Base64.getDecoder().decode(request.base64Image());
             } catch (IllegalArgumentException e) {
-                throw BaseException.badRequest("base64Image: invalid");
+                throw BaseException.badRequest("Ảnh không hợp lệ");
             }
         }
         MeterReadingSubmitCommand cmd = new MeterReadingSubmitCommand(
@@ -112,7 +112,7 @@ public class MeterReadingController {
             try {
                 decoded = Long.parseLong(roomId);
             } catch (NumberFormatException e) {
-                throw BaseException.badRequest("roomId: invalid");
+                throw BaseException.badRequest("Phòng không hợp lệ");
             }
         }
         return decoded;
@@ -127,7 +127,7 @@ public class MeterReadingController {
             try {
                 decoded = Long.parseLong(roomId);
             } catch (NumberFormatException e) {
-                throw BaseException.badRequest("roomId: invalid");
+                throw BaseException.badRequest("Phòng không hợp lệ");
             }
         }
         return ResponseEntity.ok(service.getHistory(decoded));
@@ -144,7 +144,7 @@ public class MeterReadingController {
             try {
                 decoded = Long.parseLong(roomId);
             } catch (NumberFormatException e) {
-                throw BaseException.badRequest("roomId: invalid");
+                throw BaseException.badRequest("Phòng không hợp lệ");
             }
         }
         return ResponseEntity.ok(service.getConsumptionTrend(decoded, months));

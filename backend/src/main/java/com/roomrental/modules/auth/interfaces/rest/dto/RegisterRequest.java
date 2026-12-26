@@ -9,21 +9,21 @@ import jakarta.validation.constraints.Size;
  * Request body for manager registration (UC01).
  */
 public record RegisterRequest(
-        @NotBlank(message = "Tenant name is required")
+        @NotBlank(message = "Vui lòng nhập tên nhà trọ")
         String tenantName,
 
-        @NotBlank(message = "Full name is required")
+        @NotBlank(message = "Vui lòng nhập họ tên")
         String fullName,
 
-        @NotBlank(message = "Phone number is required")
-        @Pattern(regexp = "^(84|0)(3|5|7|8|9)[0-9]{8}$", message = "Invalid Vietnamese phone number format")
+        @NotBlank(message = "Vui lòng nhập số điện thoại")
+        @Pattern(regexp = "^(84|0)(3|5|7|8|9)[0-9]{8}$", message = "Số điện thoại không đúng định dạng")
         String phone,
 
-        @Email(message = "Invalid email format")
+        @Email(message = "Email không đúng định dạng")
         String email,
 
-        @NotBlank(message = "Password is required")
-        @Size(min = 8, max = 64, message = "Password must be between 8 and 64 characters")
+        @NotBlank(message = "Vui lòng nhập mật khẩu")
+        @Size(min = 8, max = 64, message = "Mật khẩu phải có từ 8 đến 64 ký tự")
         String password
 ) {
 }

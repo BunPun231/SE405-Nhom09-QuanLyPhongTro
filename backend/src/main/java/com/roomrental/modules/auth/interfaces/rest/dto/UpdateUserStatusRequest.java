@@ -4,7 +4,7 @@ import com.roomrental.modules.auth.domain.model.UserStatus;
 import jakarta.validation.constraints.NotNull;
 
 public record UpdateUserStatusRequest(
-        @NotNull(message = "Status is required")
+        @NotNull(message = "Vui lòng chọn trạng thái")
         UserStatus status,
 
         String lockReason

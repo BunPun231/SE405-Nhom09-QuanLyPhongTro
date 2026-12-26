@@ -1,7 +1,15 @@
 import 'package:flutter/material.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/services/contract_service.dart';
 import '../../../core/services/motel_service.dart';
+import '../../../core/utils/error_text.dart';
 import '../../widgets/tap_area.dart';
+import 'contracts/contract_create_wizard.dart';
+import 'contracts/contract_detail_screen.dart';
+import 'contracts/contract_ui.dart' show StatusBadge, contractStatusText, contractTone;
+
+/// Hợp đồng còn gắn với phòng (đang hiệu lực, chờ thu cọc hoặc chờ tất toán).
+const _openContractStatuses = ['ACTIVE', 'DRAFT', 'PENDING_LIQUIDATION'];
 
 class ManagerRoomsScreen extends StatefulWidget {
   const ManagerRoomsScreen({Key? key}) : super(key: key);
@@ -67,11 +75,41 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
     }
   }
 
+  /// Hợp đồng hiện tại của phòng; null nếu phòng chưa có hợp đồng còn hiệu lực.
+  Future<ContractResult?> _findOpenContract(RoomResult room) async {
+    final res = await ContractService.listByMotel(_selectedMotel!.id, roomId: room.id, size: 10);
+    for (final status in _openContractStatuses) {
+      for (final c in res.content) {
+        if (c.status == status) return c;
+      }
+    }
+    return null;
+  }
+
+  Future<void> _openContract(ContractResult contract) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => ContractDetailScreen(contractId: contract.id, isManager: true)),
+    );
+    if (mounted && _selectedMotel != null) _loadRoomsForMotel(_selectedMotel!);
+  }
+
+  Future<void> _createContractFor(RoomResult room) async {
+    await Navigator.of(context).push<int>(
+      MaterialPageRoute(
+        builder: (_) => ContractCreateWizard(initialMotelId: _selectedMotel?.id, initialRoomId: room.id),
+      ),
+    );
+    if (mounted && _selectedMotel != null) _loadRoomsForMotel(_selectedMotel!);
+  }
+
   // ─────────────────────────────────────────────────────────────────────────────
   // MODAL: Chi tiết & Sửa / Xóa / Đổi trạng thái phòng (tương ứng RoomDetailModal)
   // ─────────────────────────────────────────────────────────────────────────────
   void _showRoomDetailSheet(RoomResult room) {
     String currentStatus = room.status;
+    // Trạng thái đã lưu trên máy chủ; currentStatus có thể đang chờ lưu.
+    String savedStatus = room.status;
+    final contractFuture = _findOpenContract(room);
     bool isEditing = false;
     final editRoomNumCtrl = TextEditingController(text: room.roomNumber);
     final editFloorCtrl = TextEditingController(text: room.floor.toString());
@@ -190,7 +228,7 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
                               } catch (e) {
                                 if (mounted) {
                                   ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text('Lỗi: $e'), backgroundColor: AppColors.danger),
+                                    SnackBar(content: Text(errorText(e)), backgroundColor: AppColors.danger),
                                   );
                                 }
                               }
@@ -242,6 +280,8 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
                                             room.hashid,
                                             val,
                                           );
+                                          savedStatus = val;
+                                          if (bottomSheetContext.mounted) setModalState(() {});
                                           if (_selectedMotel != null) _loadRoomsForMotel(_selectedMotel!);
                                           if (mounted) {
                                             ScaffoldMessenger.of(context).showSnackBar(
@@ -253,10 +293,12 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
                                             );
                                           }
                                         } catch (e) {
-                                          setModalState(() => currentStatus = room.status);
+                                          if (bottomSheetContext.mounted) {
+                                            setModalState(() => currentStatus = savedStatus);
+                                          }
                                           if (mounted) {
                                             ScaffoldMessenger.of(context).showSnackBar(
-                                              SnackBar(content: Text('Lỗi: $e'), backgroundColor: AppColors.danger),
+                                              SnackBar(content: Text(errorText(e)), backgroundColor: AppColors.danger),
                                             );
                                           }
                                         }
@@ -368,7 +410,7 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
                                 } catch (e) {
                                   if (mounted) {
                                     ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(content: Text('Lỗi: $e'), backgroundColor: AppColors.danger),
+                                      SnackBar(content: Text(errorText(e)), backgroundColor: AppColors.danger),
                                     );
                                   }
                                 }
@@ -411,59 +453,21 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
                       ),
                       const SizedBox(height: 20),
 
-                      // Thông tin hợp đồng thuê
-                      Container(
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: const Color(0xFFE2E8F0)),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Row(
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.all(8),
-                                  decoration: BoxDecoration(
-                                    color: (room.status == 'RENTED' ? AppColors.success : AppColors.warning).withValues(alpha: 0.12),
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: Icon(
-                                    room.status == 'RENTED' ? Icons.check_circle_rounded : Icons.info_outline_rounded,
-                                    size: 18,
-                                    color: room.status == 'RENTED' ? AppColors.success : AppColors.warning,
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      room.status == 'RENTED' ? 'Đang có khách thuê' : 'Chưa có hợp đồng thuê',
-                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1E293B)),
-                                    ),
-                                    Text(
-                                      '${room.currentResidentsCount} người cư trú',
-                                      style: const TextStyle(fontSize: 11, color: AppColors.textSecondaryLight),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                            TextButton(
-                              onPressed: () {
-                                Navigator.pop(bottomSheetContext);
-                                // Có thể chuyển sang tab hợp đồng
-                              },
-                              style: TextButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                              ),
-                              child: const Text('Xem hợp đồng', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                            ),
-                          ],
+                      // Thông tin hợp đồng thuê: lấy hợp đồng thật của phòng, không suy từ trạng thái phòng
+                      FutureBuilder<ContractResult?>(
+                        future: contractFuture,
+                        builder: (_, snap) => _buildRoomContractCard(
+                          room,
+                          snap,
+                          status: savedStatus,
+                          onOpen: (c) {
+                            Navigator.pop(bottomSheetContext);
+                            _openContract(c);
+                          },
+                          onCreate: () {
+                            Navigator.pop(bottomSheetContext);
+                            _createContractFor(room);
+                          },
                         ),
                       ),
                     ],
@@ -503,6 +507,8 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
             color: Colors.white,
             borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
           ),
+          // Cho phép cuộn để bàn phím bật lên không đè/tràn nút "Tạo phòng".
+          child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(24, 12, 24, 32),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -525,12 +531,19 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
                     child: const Icon(Icons.meeting_room_rounded, color: AppColors.primary, size: 20),
                   ),
                   const SizedBox(width: 12),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('Thêm phòng mới', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, letterSpacing: -0.5)),
-                      Text(_selectedMotel!.name, style: const TextStyle(fontSize: 12, color: AppColors.textSecondaryLight)),
-                    ],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Thêm phòng mới', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, letterSpacing: -0.5)),
+                        Text(
+                          _selectedMotel!.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12, color: AppColors.textSecondaryLight),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
@@ -623,7 +636,7 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
                         } catch (e) {
                           if (mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text('Lỗi: $e'), backgroundColor: AppColors.danger),
+                              SnackBar(content: Text(errorText(e)), backgroundColor: AppColors.danger),
                             );
                           }
                         }
@@ -640,6 +653,7 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
                 ],
               ),
             ],
+          ),
           ),
         ),
       ),
@@ -898,7 +912,7 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
                               } catch (e) {
                                 if (mounted) {
                                   ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text('Lỗi: $e'), backgroundColor: AppColors.danger),
+                                    SnackBar(content: Text(errorText(e)), backgroundColor: AppColors.danger),
                                   );
                                 }
                               }
@@ -920,6 +934,97 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
             ),
           );
         },
+      ),
+    );
+  }
+
+  Widget _buildRoomContractCard(
+    RoomResult room,
+    AsyncSnapshot<ContractResult?> snap, {
+    required String status,
+    required void Function(ContractResult) onOpen,
+    required VoidCallback onCreate,
+  }) {
+    final loading = snap.connectionState != ConnectionState.done;
+    final contract = snap.data;
+    final canCreate = ['EMPTY', 'AVAILABLE', 'DEPOSITED'].contains(status);
+
+    final Color accent;
+    final IconData icon;
+    final String title;
+    final String subtitle;
+    Widget? action;
+
+    if (loading) {
+      accent = AppColors.textSecondaryLight;
+      icon = Icons.description_outlined;
+      title = 'Đang tải hợp đồng...';
+      subtitle = '${room.currentResidentsCount} người cư trú';
+    } else if (snap.hasError) {
+      accent = AppColors.danger;
+      icon = Icons.error_outline_rounded;
+      title = 'Không tải được hợp đồng';
+      subtitle = errorText(snap.error!);
+    } else if (contract != null) {
+      accent = AppColors.success;
+      icon = Icons.description_rounded;
+      title = 'Hợp đồng ${contract.displayCode}';
+      subtitle = '${room.currentResidentsCount} người cư trú';
+      action = TextButton(
+        onPressed: () => onOpen(contract),
+        style: TextButton.styleFrom(minimumSize: const Size(0, 48), padding: const EdgeInsets.symmetric(horizontal: 12)),
+        child: const Text('Xem hợp đồng', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+      );
+    } else {
+      accent = AppColors.warning;
+      icon = Icons.info_outline_rounded;
+      title = 'Chưa có hợp đồng thuê';
+      subtitle = canCreate ? 'Phòng sẵn sàng để lập hợp đồng' : 'Chỉ lập hợp đồng cho phòng Trống hoặc Đặt cọc';
+      if (canCreate) {
+        action = TextButton(
+          onPressed: onCreate,
+          style: TextButton.styleFrom(minimumSize: const Size(0, 48), padding: const EdgeInsets.symmetric(horizontal: 12)),
+          child: const Text('Lập hợp đồng', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+        );
+      }
+    }
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(color: accent.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(10)),
+            child: loading
+                ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: accent))
+                : Icon(icon, size: 18, color: accent),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1E293B))),
+                const SizedBox(height: 2),
+                Text(subtitle, style: const TextStyle(fontSize: 12, color: AppColors.textSecondaryLight)),
+                if (contract != null) ...[
+                  const SizedBox(height: 6),
+                  StatusBadge(
+                    label: contractStatusText(contract.status, contract.endDate),
+                    tone: contractTone(contract.status, contract.endDate),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (action != null) action,
+        ],
       ),
     );
   }

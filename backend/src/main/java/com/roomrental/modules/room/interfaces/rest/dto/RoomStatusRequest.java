@@ -3,7 +3,7 @@ package com.roomrental.modules.room.interfaces.rest.dto;
 import jakarta.validation.constraints.NotBlank;
 
 public record RoomStatusRequest(
-        @NotBlank(message = "Status is required")
+        @NotBlank(message = "Vui lòng chọn trạng thái")
         String status
 ) {
 }

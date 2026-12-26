@@ -77,11 +77,11 @@ public class AuthService {
         // Validate uniqueness
         if (userRepository.existsByPhone(command.phone())) {
             throw new BaseException(HttpStatus.CONFLICT, "PHONE_EXISTS",
-                    "Phone number is already registered");
+                    "Số điện thoại đã được đăng ký");
         }
         if (command.email() != null && userRepository.existsByEmail(command.email().toLowerCase(Locale.ROOT))) {
             throw new BaseException(HttpStatus.CONFLICT, "EMAIL_EXISTS",
-                    "Email is already registered");
+                    "Email đã được đăng ký");
         }
 
         // Create user first (to get UUID for tenant.owner_user_id)
@@ -127,22 +127,22 @@ public class AuthService {
         // Find user by phone or email
         User user = userRepository.findByPhoneOrEmail(identity, identity)
                 .orElseThrow(() -> new BaseException(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS",
-                "Invalid credentials"));
+                "Sai tài khoản hoặc mật khẩu"));
 
         // Verify password
         if (!passwordEncoder.matches(command.password(), user.getPasswordHash())) {
             throw new BaseException(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS",
-                    "Invalid credentials");
+                    "Sai tài khoản hoặc mật khẩu");
         }
 
         // Check account status
         if (user.getStatus() == UserStatus.LOCKED) {
             throw new BaseException(HttpStatus.FORBIDDEN, "ACCOUNT_LOCKED",
-                    "Your account has been locked. Please contact support.");
+                    "Tài khoản của bạn đã bị khóa. Vui lòng liên hệ quản trị viên.");
         }
         if (user.getStatus() == UserStatus.INACTIVE) {
             throw new BaseException(HttpStatus.FORBIDDEN, "ACCOUNT_INACTIVE",
-                    "Your account is inactive.");
+                    "Tài khoản của bạn chưa được kích hoạt hoặc đã bị vô hiệu hóa.");
         }
 
         // Update last login
@@ -164,18 +164,18 @@ public class AuthService {
     @Transactional
     public void changePassword(java.util.UUID userId, com.roomrental.modules.auth.application.dto.ChangePasswordCommand command) {
         if (!command.newPassword().equals(command.confirmPassword())) {
-            throw new BaseException(HttpStatus.BAD_REQUEST, "PASSWORD_MISMATCH", "Passwords do not match");
+            throw new BaseException(HttpStatus.BAD_REQUEST, "PASSWORD_MISMATCH", "Mật khẩu nhập lại không khớp");
         }
 
         User user = userRepository.findById(userId)
-                .orElseThrow(() -> new BaseException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "User not found"));
+                .orElseThrow(() -> new BaseException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "Không tìm thấy người dùng"));
 
         if (!passwordEncoder.matches(command.oldPassword(), user.getPasswordHash())) {
-            throw new BaseException(HttpStatus.BAD_REQUEST, "INVALID_PASSWORD", "Invalid old password");
+            throw new BaseException(HttpStatus.BAD_REQUEST, "INVALID_PASSWORD", "Mật khẩu hiện tại không đúng");
         }
 
         if (passwordHistoryService.isPasswordReused(userId, command.newPassword())) {
-            throw new BaseException(HttpStatus.BAD_REQUEST, "PASSWORD_REUSED", "Password has been used recently");
+            throw new BaseException(HttpStatus.BAD_REQUEST, "PASSWORD_REUSED", "Mật khẩu này đã được dùng gần đây, vui lòng chọn mật khẩu khác");
         }
 
         String encodedPassword = passwordEncoder.encode(command.newPassword());
@@ -194,7 +194,7 @@ public class AuthService {
     public void forgotPassword(com.roomrental.modules.auth.application.dto.ForgotPasswordCommand command) {
         String identity = command.identity().trim().toLowerCase(Locale.ROOT);
         User user = userRepository.findByPhoneOrEmail(identity, identity)
-                .orElseThrow(() -> new BaseException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "User not found"));
+                .orElseThrow(() -> new BaseException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "Không tìm thấy người dùng"));
 
         // Generate 6-digit OTP
         String otp = String.format("%06d", new java.util.Random().nextInt(999999));
@@ -230,7 +230,7 @@ public class AuthService {
     @Transactional
     public void resetPassword(com.roomrental.modules.auth.application.dto.ResetPasswordCommand command) {
         if (!command.newPassword().equals(command.confirmPassword())) {
-            throw new BaseException(HttpStatus.BAD_REQUEST, "PASSWORD_MISMATCH", "Passwords do not match");
+            throw new BaseException(HttpStatus.BAD_REQUEST, "PASSWORD_MISMATCH", "Mật khẩu nhập lại không khớp");
         }
 
         String identity = command.identity().trim().toLowerCase(Locale.ROOT);
@@ -241,14 +241,14 @@ public class AuthService {
         boolean isTestOtp = isPhoneInput && "123456".equals(command.otp().trim());
 
         if (!isTestOtp && (savedOtp == null || !savedOtp.equals(command.otp().trim()))) {
-            throw new BaseException(HttpStatus.BAD_REQUEST, "INVALID_OTP", "Invalid or expired OTP");
+            throw new BaseException(HttpStatus.BAD_REQUEST, "INVALID_OTP", "Mã OTP không hợp lệ hoặc đã hết hạn");
         }
 
         User user = userRepository.findByPhoneOrEmail(identity, identity)
-                .orElseThrow(() -> new BaseException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "User not found"));
+                .orElseThrow(() -> new BaseException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "Không tìm thấy người dùng"));
 
         if (passwordHistoryService.isPasswordReused(user.getId(), command.newPassword())) {
-            throw new BaseException(HttpStatus.BAD_REQUEST, "PASSWORD_REUSED", "Password has been used recently");
+            throw new BaseException(HttpStatus.BAD_REQUEST, "PASSWORD_REUSED", "Mật khẩu này đã được dùng gần đây, vui lòng chọn mật khẩu khác");
         }
 
         String encodedPassword = passwordEncoder.encode(command.newPassword());
@@ -294,7 +294,7 @@ public class AuthService {
     @Transactional
     public AuthResult refreshToken(String refreshToken) {
         if (refreshToken == null || refreshToken.isBlank()) {
-            throw new BaseException(HttpStatus.UNAUTHORIZED, "INVALID_TOKEN", "Refresh token is required");
+            throw new BaseException(HttpStatus.UNAUTHORIZED, "INVALID_TOKEN", "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
         }
 
         try {
@@ -305,14 +305,14 @@ public class AuthService {
             String savedToken = redisTemplate.opsForValue().get(redisKey);
 
             if (savedToken == null || !savedToken.equals(refreshToken)) {
-                throw new BaseException(HttpStatus.UNAUTHORIZED, "INVALID_TOKEN", "Refresh token is invalid or expired");
+                throw new BaseException(HttpStatus.UNAUTHORIZED, "INVALID_TOKEN", "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
             }
 
             User user = userRepository.findById(userId)
-                    .orElseThrow(() -> new BaseException(HttpStatus.UNAUTHORIZED, "USER_NOT_FOUND", "User not found"));
+                    .orElseThrow(() -> new BaseException(HttpStatus.UNAUTHORIZED, "USER_NOT_FOUND", "Không tìm thấy người dùng"));
 
             if (user.getStatus() != UserStatus.ACTIVE) {
-                throw new BaseException(HttpStatus.FORBIDDEN, "ACCOUNT_INACTIVE", "Account is not active");
+                throw new BaseException(HttpStatus.FORBIDDEN, "ACCOUNT_INACTIVE", "Tài khoản chưa được kích hoạt hoặc đã bị vô hiệu hóa");
             }
 
             Tenant tenant = null;
@@ -323,7 +323,7 @@ public class AuthService {
             return buildAuthResult(user, tenant);
 
         } catch (Exception e) {
-            throw new BaseException(HttpStatus.UNAUTHORIZED, "INVALID_TOKEN", "Refresh token is invalid or expired");
+            throw new BaseException(HttpStatus.UNAUTHORIZED, "INVALID_TOKEN", "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
         }
     }
 }

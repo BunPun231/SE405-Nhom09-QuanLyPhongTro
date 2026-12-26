@@ -4,6 +4,6 @@ import jakarta.validation.constraints.NotEmpty;
 import java.util.List;
 
 public record ServiceAssignRequest(
-    @NotEmpty(message = "Room IDs cannot be empty")
+    @NotEmpty(message = "Vui lòng chọn ít nhất một phòng")
     List<Long> roomIds
 ) {}

@@ -1,9 +1,14 @@
-﻿import 'dart:convert';
+﻿import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'api_exception.dart';
+
+export 'api_exception.dart';
 
 const _configuredBaseUrl = String.fromEnvironment('API_BASE_URL');
 
@@ -112,8 +117,12 @@ class ApiClient {
     final status = response.statusCode;
 
     if (status == 401) {
+      final err = _errorFrom(response);
+      // Sai tài khoản/mật khẩu khi đăng nhập cũng trả 401: hiện đúng câu của backend,
+      // không báo nhầm "hết phiên".
+      if (err.code == 'INVALID_CREDENTIALS') throw err;
       logout();
-      throw Exception('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+      throw ApiException(ApiMessages.sessionExpired, statusCode: 401, code: err.code);
     }
 
     if (status >= 200 && status < 300) {
@@ -125,14 +134,45 @@ class ApiClient {
       return decoded;
     }
 
-    String errorMsg = 'Lỗi kết nối máy chủ ($status)';
+    throw _errorFrom(response);
+  }
+
+  /// Đọc câu lỗi backend gửi về (đã là tiếng Việt). Nếu không có câu, hoặc đó là
+  /// lỗi mặc định của Spring/proxy (chỉ có trường `error` tiếng Anh như "Not Found"),
+  /// thì dùng câu tiếng Việt theo mã lỗi / mã HTTP.
+  static ApiException _errorFrom(http.Response response) {
+    final status = response.statusCode;
+    String? message;
+    String? code;
     try {
       final decoded = jsonDecode(utf8.decode(response.bodyBytes));
       if (decoded is Map<String, dynamic>) {
-        errorMsg = decoded['message'] ?? decoded['error'] ?? errorMsg;
+        final m = decoded['message'];
+        if (m is String && m.trim().isNotEmpty) message = m.trim();
+        final c = decoded['code'];
+        if (c is String) code = c;
       }
     } catch (_) {}
-    throw Exception(errorMsg);
+    return ApiException(
+      message ?? ApiMessages.forCode(code) ?? ApiMessages.forStatus(status),
+      statusCode: status,
+      code: code,
+    );
+  }
+
+  /// Gửi request, đổi lỗi mạng/hết giờ (tiếng Anh của Dart) thành câu tiếng Việt.
+  static Future<http.Response> _send(Future<http.Response> Function() request) async {
+    try {
+      return await request().timeout(_timeout);
+    } on TimeoutException {
+      throw const ApiException(ApiMessages.timeout);
+    } on SocketException {
+      throw const ApiException(ApiMessages.network);
+    } on HandshakeException {
+      throw const ApiException(ApiMessages.network);
+    } on http.ClientException {
+      throw const ApiException(ApiMessages.network);
+    }
   }
 
   static Future<dynamic> get(
@@ -146,8 +186,7 @@ class ApiClient {
         queryParameters: params.map((k, v) => MapEntry(k, v.toString())),
       );
     }
-    final response =
-        await http.get(uri, headers: _buildHeaders(headers)).timeout(_timeout);
+    final response = await _send(() => http.get(uri, headers: _buildHeaders(headers)));
     return _processResponse(response);
   }
 
@@ -163,13 +202,11 @@ class ApiClient {
         queryParameters: params.map((k, v) => MapEntry(k, v.toString())),
       );
     }
-    final response = await http
-        .post(
+    final response = await _send(() => http.post(
           uri,
           headers: _buildHeaders(headers),
           body: body != null ? jsonEncode(body) : null,
-        )
-        .timeout(_timeout);
+        ));
     return _processResponse(response);
   }
 
@@ -179,13 +216,11 @@ class ApiClient {
     Map<String, String>? headers,
   }) async {
     final uri = Uri.parse('$baseUrl$endpoint');
-    final response = await http
-        .put(
+    final response = await _send(() => http.put(
           uri,
           headers: _buildHeaders(headers),
           body: body != null ? jsonEncode(body) : null,
-        )
-        .timeout(_timeout);
+        ));
     return _processResponse(response);
   }
 
@@ -195,13 +230,11 @@ class ApiClient {
     Map<String, String>? headers,
   }) async {
     final uri = Uri.parse('$baseUrl$endpoint');
-    final response = await http
-        .patch(
+    final response = await _send(() => http.patch(
           uri,
           headers: _buildHeaders(headers),
           body: body != null ? jsonEncode(body) : null,
-        )
-        .timeout(_timeout);
+        ));
     return _processResponse(response);
   }
 
@@ -210,9 +243,7 @@ class ApiClient {
     Map<String, String>? headers,
   }) async {
     final uri = Uri.parse('$baseUrl$endpoint');
-    final response = await http
-        .delete(uri, headers: _buildHeaders(headers))
-        .timeout(_timeout);
+    final response = await _send(() => http.delete(uri, headers: _buildHeaders(headers)));
     return _processResponse(response);
   }
 
@@ -228,13 +259,9 @@ class ApiClient {
       );
     }
     final headers = _buildHeaders({'Accept': '*/*'});
-    final response = await http.get(uri, headers: headers).timeout(_timeout);
-    if (response.statusCode == 401) {
-      logout();
-      throw Exception('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
-    }
+    final response = await _send(() => http.get(uri, headers: headers));
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      // Tái dùng cách đọc thông báo lỗi JSON của backend.
+      // Tái dùng cách đọc thông báo lỗi JSON của backend (kể cả 401).
       _processResponse(response);
     }
     return response.bodyBytes;

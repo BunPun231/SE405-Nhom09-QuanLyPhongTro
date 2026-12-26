@@ -7,15 +7,15 @@ import java.math.BigDecimal;
 import java.util.List;
 
 public record ServiceCreateRequest(
-        @NotBlank(message = "Service name is required")
+        @NotBlank(message = "Vui lòng nhập tên dịch vụ")
         String name,
 
-        @NotBlank(message = "Charge type is required")
+        @NotBlank(message = "Vui lòng chọn cách tính phí")
         String chargeType,
 
         String unit,
         Boolean mandatory,
-        @NotNull(message = "basePrice is required")
+        @NotNull(message = "Vui lòng nhập đơn giá")
         BigDecimal basePrice,
         List<ServiceTierPricingRequest> pricingTiers
 ) {

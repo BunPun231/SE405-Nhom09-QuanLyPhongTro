@@ -6,8 +6,8 @@ import jakarta.validation.constraints.NotNull;
 import java.util.List;
 
 public record FaceRegisterRequest(
-        @NotBlank(message = "userId is required") String userId,
-        @NotBlank(message = "name is required") String name,
-        @NotNull(message = "embedding is required") List<Double> embedding
+        @NotBlank(message = "Thiếu thông tin người dùng") String userId,
+        @NotBlank(message = "Vui lòng nhập tên") String name,
+        @NotNull(message = "Thiếu dữ liệu khuôn mặt") List<Double> embedding
 ) {
 }

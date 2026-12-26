@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/services/auth_service.dart';
+import '../../../core/utils/error_text.dart';
 
 class ManagerProfileScreen extends StatefulWidget {
   final VoidCallback? onLogout;
@@ -187,7 +188,7 @@ class _ManagerProfileScreenState extends State<ManagerProfileScreen> {
                           } catch (e) {
                             setSheetState(() {
                               isLoading = false;
-                              errorMsg = e.toString().replaceAll('Exception: ', '');
+                              errorMsg = errorText(e);
                             });
                           }
                         },
