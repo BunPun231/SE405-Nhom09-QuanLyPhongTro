@@ -11,14 +11,16 @@ interface PaymentModalProps {
   onClose: () => void;
   invoiceId: number;
   totalDebt: number;
+  totalAmount?: number;
+  balanceDeduction?: number;
   onSuccess: () => void;
 }
 
-export function PaymentModal({ isOpen, onClose, invoiceId, totalDebt, onSuccess }: PaymentModalProps) {
+export function PaymentModal({ isOpen, onClose, invoiceId, totalDebt, totalAmount, balanceDeduction, onSuccess }: PaymentModalProps) {
   const { user } = useAuthStore();
   const isTenant = user?.role === "TENANT";
 
-  const [amount, setAmount] = useState(totalDebt.toString());
+  const [amount, setAmount] = useState(Math.round(totalDebt).toString());
   const [method, setMethod] = useState("CASH");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -30,7 +32,7 @@ export function PaymentModal({ isOpen, onClose, invoiceId, totalDebt, onSuccess 
     try {
       await paymentService.pay({
         invoiceId,
-        amount: isTenant ? totalDebt : parseFloat(amount),
+        amount: isTenant ? Math.round(totalDebt) : Math.round(parseFloat(amount)),
         paymentMethod: isTenant ? "BANK_TRANSFER" : method,
       });
       onSuccess();
@@ -106,6 +108,18 @@ export function PaymentModal({ isOpen, onClose, invoiceId, totalDebt, onSuccess 
           <div className="bg-brand-deep/5 p-4 rounded-xl border border-brand-deep/10 text-center">
             <p className="text-sm text-slate-500 mb-1">Số tiền cần thu</p>
             <p className="text-2xl font-bold text-brand-ink">{formatCurrency(totalDebt)}</p>
+            {!!balanceDeduction && balanceDeduction > 0 && totalAmount != null && (
+              <div className="mt-2 pt-2 border-t border-brand-deep/10 text-xs text-slate-500 space-y-0.5">
+                <div className="flex justify-between">
+                  <span>Tổng hóa đơn</span>
+                  <span className="font-medium">{formatCurrency(totalAmount)}</span>
+                </div>
+                <div className="flex justify-between text-emerald-600">
+                  <span>Khấu trừ tiền cọc</span>
+                  <span className="font-medium">-{formatCurrency(balanceDeduction)}</span>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="space-y-1">

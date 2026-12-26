@@ -510,7 +510,8 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
           // Cho phép cuộn để bàn phím bật lên không đè/tràn nút "Tạo phòng".
           child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(24, 12, 24, 32),
-          child: Column(
+          child: SingleChildScrollView(
+           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -653,6 +654,7 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
                 ],
               ),
             ],
+           ),
           ),
           ),
         ),

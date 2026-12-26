@@ -60,16 +60,19 @@ class _TenantUtilityReadingScreenState extends State<TenantUtilityReadingScreen>
         });
         return;
       }
-      var label = '${contract.roomId}';
-      try {
-        label = (await RoomService.get(motelId, contract.roomId)).roomNumber;
-      } catch (_) {}
+      // Hiện số phòng, không bao giờ hiện ID phòng cho khách thuê.
+      var label = detail.roomNumber?.trim() ?? '';
+      if (label.isEmpty) {
+        try {
+          label = (await RoomService.get(motelId, contract.roomId)).roomNumber.trim();
+        } catch (_) {}
+      }
       final services = await ServiceService.listByRoom(motelId, contract.roomId);
       final readings = await MeterReadingApi.list(roomId: contract.roomId);
       if (!mounted) return;
       setState(() {
         _roomId = contract.roomId;
-        _roomLabel = label.isEmpty ? '${contract.roomId}' : label;
+        _roomLabel = label.isEmpty ? 'của bạn' : label;
         _contractCode = contract.contractCode;
         _services = services.where((s) => _meteredTypes.contains(s.chargeType)).toList();
         _readings = readings;

@@ -35,6 +35,8 @@ class RoomServiceTest {
 
     @Mock private RoomRepository roomRepository;
     @Mock private MotelRepository motelRepository;
+    @Mock private com.roomrental.modules.service.domain.repository.RentalServiceRepository rentalServiceRepository;
+    @Mock private com.roomrental.modules.finance.domain.repository.ServiceUsageRepository serviceUsageRepository;
     @Mock private ApplicationEventPublisher eventPublisher;
     @Mock private com.roomrental.common.util.HashidsCodec hashidsCodec;
     @InjectMocks private RoomService roomService;
@@ -66,7 +68,7 @@ class RoomServiceTest {
     @DisplayName("UC26: Create room successfully")
     void create_success() {
         when(motelRepository.findByIdAndTenantId(1L, tenantId)).thenReturn(Optional.of(motel));
-        when(roomRepository.existsByMotelIdAndRoomNumber(1L, "101")).thenReturn(false);
+        when(roomRepository.existsByMotelIdAndRoomNumberAndDeletedFalse(1L, "101")).thenReturn(false);
         when(roomRepository.save(any(Room.class))).thenAnswer(inv -> {
             Room r = inv.getArgument(0);
             r.setId(1L);
@@ -84,7 +86,7 @@ class RoomServiceTest {
     @DisplayName("UC26+: Bulk create rooms successfully")
     void bulkCreate_success() {
         when(motelRepository.findByIdAndTenantId(1L, tenantId)).thenReturn(Optional.of(motel));
-        when(roomRepository.existsByMotelIdAndRoomNumber(eq(1L), anyString())).thenReturn(false);
+        when(roomRepository.existsByMotelIdAndRoomNumberAndDeletedFalse(eq(1L), anyString())).thenReturn(false);
         when(roomRepository.save(any(Room.class))).thenAnswer(inv -> {
             Room r = inv.getArgument(0);
             r.setId(r.getRoomNumber().equals("101") ? 1L : 2L);
@@ -105,7 +107,7 @@ class RoomServiceTest {
     @DisplayName("UC26: Fail create - duplicate room number")
     void create_duplicateRoomNumber() {
         when(motelRepository.findByIdAndTenantId(1L, tenantId)).thenReturn(Optional.of(motel));
-        when(roomRepository.existsByMotelIdAndRoomNumber(1L, "101")).thenReturn(true);
+        when(roomRepository.existsByMotelIdAndRoomNumberAndDeletedFalse(1L, "101")).thenReturn(true);
 
         assertThatThrownBy(() -> roomService.create(1L,
                 new RoomCreateCommand("101", 1, null, BigDecimal.valueOf(3000000), null)))
@@ -117,7 +119,7 @@ class RoomServiceTest {
     @DisplayName("UC26: Fail create - floor exceeds motel floors")
     void create_floorExceeds() {
         when(motelRepository.findByIdAndTenantId(1L, tenantId)).thenReturn(Optional.of(motel));
-        when(roomRepository.existsByMotelIdAndRoomNumber(1L, "601")).thenReturn(false);
+        when(roomRepository.existsByMotelIdAndRoomNumberAndDeletedFalse(1L, "601")).thenReturn(false);
 
         assertThatThrownBy(() -> roomService.create(1L,
                 new RoomCreateCommand("601", 6, null, BigDecimal.valueOf(3000000), null)))

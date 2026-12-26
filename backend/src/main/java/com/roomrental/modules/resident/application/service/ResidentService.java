@@ -147,7 +147,7 @@ public class ResidentService {
         Page<UserEntity> users = userJpaRepository.findByTenantIdAndRole(tenantId, "RESIDENT", pageable);
         return PageResponse.from(users, u -> {
             ResidentProfileEntity profile = profileRepository.findById(u.getId()).orElse(null);
-            return toResult(u, profile);
+            return toSummary(u, profile);
         });
     }
 
@@ -332,6 +332,21 @@ public class ResidentService {
                 profile != null ? profile.getIdCardNumber() : null,
                 profile != null ? profile.getIdCardFrontUrl() : null,
                 profile != null ? profile.getIdCardBackUrl() : null,
+                user.getAvatarUrl(),
+                profile != null ? profile.getDateOfBirth() : null,
+                profile != null ? profile.getGender() : null,
+                profile != null ? profile.getNotes() : null
+        );
+    }
+
+    /** List row: same as {@link #toResult} without the ID card images. */
+    private ResidentResult toSummary(UserEntity user, ResidentProfileEntity profile) {
+        return new ResidentResult(
+                user.getId(), user.getPhone(), user.getEmail(), user.getFullName(),
+                user.getStatus(),
+                profile != null ? profile.getIdCardNumber() : null,
+                null,
+                null,
                 user.getAvatarUrl(),
                 profile != null ? profile.getDateOfBirth() : null,
                 profile != null ? profile.getGender() : null,

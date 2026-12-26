@@ -13,6 +13,7 @@ export interface InvoiceResult {
   totalAmount: number;
   paidAmount: number;
   balanceDeduction: number;
+  remainingAmount?: number;
   status: "PENDING" | "PARTIAL" | "PAID" | "VOID";
   invoiceType: string;
   cancelReason?: string;
@@ -101,9 +102,9 @@ export const invoiceService = {
   },
 
   /** UC74: List invoices (backend returns raw PageResponse) */
-  async list(motelId?: number, status?: string, page = 0, size = 50): Promise<PageResponse<InvoiceResult>> {
+  async list(motelId?: number, status?: string, billingMonth?: string, page = 0, size = 50): Promise<PageResponse<InvoiceResult>> {
     const res = await api.get<PageResponse<InvoiceResult>>("/api/v1/invoices", {
-      params: { motelId, status, page, size },
+      params: { motelId, status, billingMonth: billingMonth ? (billingMonth.includes('-') && billingMonth.length === 7 ? billingMonth + '-01' : billingMonth) : undefined, page, size },
     });
     return res.data;
   },

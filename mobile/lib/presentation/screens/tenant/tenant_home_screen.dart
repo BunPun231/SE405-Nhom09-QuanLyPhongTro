@@ -68,7 +68,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen> {
         : '0';
 
     final invoiceAmountStr = _unpaidInvoice != null
-        ? _unpaidInvoice!.totalAmount.toStringAsFixed(0).replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]}.')
+        ? _unpaidInvoice!.debt.toStringAsFixed(0).replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]}.')
         : '0';
 
     return RefreshIndicator(
@@ -300,12 +300,14 @@ class _TenantHomeScreenState extends State<TenantHomeScreen> {
                   // Quick Action Grid
                   const Text('Thao Tác Nhanh', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                   const SizedBox(height: 12),
-                  Row(
+                  IntrinsicHeight(
+                    child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Expanded(
                         child: _QuickCard(
                           icon: Icons.bolt_rounded,
-                          title: 'Ghi Điện Nước',
+                          title: 'Điện Nước',
                           subtitle: 'Báo số tháng này',
                           color: Colors.blue,
                           onTap: () => widget.onNavigateTab(4),
@@ -332,6 +334,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen> {
                         ),
                       ),
                     ],
+                  ),
                   ),
                 ],
               ),

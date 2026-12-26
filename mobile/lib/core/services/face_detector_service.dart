@@ -9,7 +9,7 @@ class FaceDetectorService {
   static final Set<String> _loggedCameraFormats = <String>{};
   static final FaceDetector _detector = FaceDetector(
     options: FaceDetectorOptions(
-      enableLandmarks: false,
+      enableLandmarks: true,
       enableClassification: false,
       performanceMode: FaceDetectorMode.fast,
     ),

@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api_exception.dart';
+import 'error_messages.dart';
 
 export 'api_exception.dart';
 
@@ -119,8 +120,9 @@ class ApiClient {
     if (status == 401) {
       final err = _errorFrom(response);
       // Sai tài khoản/mật khẩu khi đăng nhập cũng trả 401: hiện đúng câu của backend,
-      // không báo nhầm "hết phiên".
-      if (err.code == 'INVALID_CREDENTIALS') throw err;
+      // không báo nhầm "hết phiên". Chưa đăng nhập thì cũng không có phiên để xóa.
+      final hadSession = _accessToken != null && _accessToken!.isNotEmpty;
+      if (err.code == 'INVALID_CREDENTIALS' || !hadSession) throw err;
       logout();
       throw ApiException(ApiMessages.sessionExpired, statusCode: 401, code: err.code);
     }
@@ -154,24 +156,30 @@ class ApiClient {
       }
     } catch (_) {}
     return ApiException(
-      message ?? ApiMessages.forCode(code) ?? ApiMessages.forStatus(status),
+      message != null
+          ? translateApiError(message, status: status, code: code)
+          : ApiMessages.forCode(code) ?? ApiMessages.forStatus(status),
       statusCode: status,
       code: code,
     );
   }
 
   /// Gửi request, đổi lỗi mạng/hết giờ (tiếng Anh của Dart) thành câu tiếng Việt.
-  static Future<http.Response> _send(Future<http.Response> Function() request) async {
+  /// Lỗi loại này có [ApiException.isNetworkError] = true.
+  static Future<http.Response> _send(
+    Future<http.Response> Function() request, {
+    Duration timeout = _timeout,
+  }) async {
     try {
-      return await request().timeout(_timeout);
+      return await request().timeout(timeout);
     } on TimeoutException {
-      throw const ApiException(ApiMessages.timeout);
+      throw const ApiException(ApiMessages.timeout, isNetworkError: true);
     } on SocketException {
-      throw const ApiException(ApiMessages.network);
+      throw const ApiException(ApiMessages.network, isNetworkError: true);
     } on HandshakeException {
-      throw const ApiException(ApiMessages.network);
+      throw const ApiException(ApiMessages.network, isNetworkError: true);
     } on http.ClientException {
-      throw const ApiException(ApiMessages.network);
+      throw const ApiException(ApiMessages.network, isNetworkError: true);
     }
   }
 
@@ -247,6 +255,24 @@ class ApiClient {
     return _processResponse(response);
   }
 
+  /// POST multipart/form-data (upload ảnh). [files] gửi dưới field [fileField].
+  static Future<dynamic> postMultipart(
+    String endpoint, {
+    Map<String, String>? fields,
+    List<http.MultipartFile>? files,
+    Duration timeout = const Duration(seconds: 90),
+  }) async {
+    final response = await _send(() async {
+      final request = http.MultipartRequest('POST', Uri.parse('$baseUrl$endpoint'));
+      // Content-Type (kèm boundary) do MultipartRequest tự đặt.
+      request.headers.addAll(_buildHeaders()..remove('Content-Type'));
+      if (fields != null) request.fields.addAll(fields);
+      if (files != null) request.files.addAll(files);
+      return http.Response.fromStream(await request.send());
+    }, timeout: timeout);
+    return _processResponse(response);
+  }
+
   /// Tải dữ liệu nhị phân (vd. file PDF hợp đồng). Trả về bytes thô.
   static Future<List<int>> getBytes(
     String endpoint, {
@@ -274,12 +300,12 @@ class ApiClient {
   static Future<dynamic> registerFaceVector({
     required String userId,
     required String name,
-    required List<double> embedding,
+    required List<List<double>> embeddings,
   }) async {
     final payload = {
       'userId': userId,
       'name': name,
-      'embedding': embedding,
+      'embeddings': embeddings,
     };
 
     try {
@@ -287,6 +313,10 @@ class ApiClient {
     } on Exception {
       return await post('/api/faces', body: payload);
     }
+  }
+
+  static Future<void> deleteFaceVector(String userId) async {
+    await delete('/api/faces/$userId');
   }
 
   static Future<List<Map<String, dynamic>>> getFaceVectors() async {
@@ -320,3 +350,4 @@ class ApiClient {
     return const <Map<String, dynamic>>[];
   }
 }
+

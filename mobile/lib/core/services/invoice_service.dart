@@ -152,7 +152,7 @@ class InvoiceResult {
   final double paidAmount;
   final double balanceDeduction;
   final String status; // PENDING | PARTIAL | PAID | VOID
-  final String invoiceType;
+  final String invoiceType; // MONTHLY | SETTLEMENT
   final String? cancelReason;
   final String? dueDate;
   final String? calculationSnapshot;
@@ -211,6 +211,21 @@ class InvoiceResult {
     final v = snapshot?['replacesInvoiceId'];
     return v == null ? null : _toInt(v);
   }
+
+  bool get isSettlement => invoiceType == 'SETTLEMENT';
+
+  double get debt => isUnpaid && remainingAmount > 0 ? remainingAmount : 0;
+
+  /// Số tiền nên hiện trên thẻ hóa đơn: phần còn phải đóng, hoặc tổng tiền khi không còn phải thu.
+  double get displayAmount => isUnpaid ? debt : totalAmount;
+
+  /// Tỷ lệ đã thu trên số tiền khách thực phải đóng (đã trừ cọc/số dư).
+  double get paidRatio {
+    final payable = totalAmount - balanceDeduction;
+    return payable > 0 ? (paidAmount / payable).clamp(0, 1).toDouble() : 1;
+  }
+
+  String get deductionLabel => isSettlement ? 'Khấu trừ tiền cọc' : 'Khấu trừ số dư / tiền cọc';
 
   factory InvoiceResult.fromJson(Map<String, dynamic> json) {
     return InvoiceResult(

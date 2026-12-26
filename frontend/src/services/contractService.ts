@@ -101,7 +101,19 @@ export interface SettlementCalculateResult {
   finalUtilities: number;
   repairFees: number;
   netAmount: number;
-  itemBreakdown: Array<{ description: string; amount: number }>;
+  settlementInvoiceId?: number;
+  totalAmount?: number;
+  balanceDeduction?: number;
+  remainingAmount?: number;
+  details?: Array<{
+    id?: number;
+    description: string;
+    quantity: number;
+    unitPrice: number;
+    lineTotal: number;
+    serviceId?: number;
+  }>;
+  itemBreakdown?: Array<{ description: string; amount: number }>;
 }
 
 export interface SettlementConfirmRequest {
@@ -196,6 +208,13 @@ export const contractService = {
     const res = await api.post<SettlementCalculateResult>(
       "/api/v1/settlements/calculate",
       data
+    );
+    return res.data;
+  },
+
+  async getSettlement(contractId: number): Promise<SettlementCalculateResult> {
+    const res = await api.get<SettlementCalculateResult>(
+      `/api/v1/settlements/contract/${contractId}`
     );
     return res.data;
   },

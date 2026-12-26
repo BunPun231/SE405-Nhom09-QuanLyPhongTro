@@ -7,6 +7,7 @@ public record FaceRecord(
         String id,
         String userId,
         String name,
+        String angle,
         List<Double> embedding,
         Instant createdAt
 ) {

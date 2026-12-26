@@ -7,7 +7,19 @@ class ApiException implements Exception {
   final int? statusCode;
   final String? code;
 
-  const ApiException(this.message, {this.statusCode, this.code});
+  /// true khi không tới được máy chủ (mất mạng, hết giờ chờ), khác với lỗi máy chủ trả về.
+  final bool isNetworkError;
+
+  const ApiException(
+    this.message, {
+    int? statusCode,
+    int? status,
+    this.code,
+    this.isNetworkError = false,
+  }) : statusCode = statusCode ?? status;
+
+  /// Tên cũ của [statusCode].
+  int? get status => statusCode;
 
   @override
   String toString() => message;
