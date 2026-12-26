@@ -3,7 +3,9 @@ import 'package:flutter/foundation.dart';
 import '../models/app_models.dart';
 import '../network/api_client.dart';
 import '../services/contract_service.dart';
+import '../services/device_service.dart';
 import '../services/invoice_service.dart';
+import '../services/maintenance_service.dart';
 import '../services/meter_reading_service.dart';
 import '../services/motel_service.dart';
 import '../services/report_service.dart';
@@ -64,6 +66,9 @@ class OfflinePrefetch {
           case UserRole.tenant:
             await _tenant(step);
             break;
+          case UserRole.technician:
+            await _technician(step);
+            break;
           default:
             break;
         }
@@ -94,6 +99,9 @@ class OfflinePrefetch {
       await step(() => RoomService.list(m.id, size: 300)); // chỉ số
       await step(() => ServiceService.list(m.id));
       await step(() => ContractService.listByMotel(m.id));
+      // manager_maintenance_screen, manager_devices_screen
+      await step(() => MaintenanceService.listByMotel(m.id, size: 100));
+      await step(() => DeviceService.list(m.id));
     }
 
     // manager_invoices_screen (mặc định: mọi khu, mọi trạng thái, mọi kỳ)
@@ -111,7 +119,19 @@ class OfflinePrefetch {
     await step(() => MeterReadingApi.list(size: 2000));
   }
 
+  static Future<void> _technician(_Step step) async {
+    // technician_tasks_screen, technician_equipment_screen
+    var tasks = const <MaintenanceTicketResult>[];
+    await step(() async => tasks = (await MaintenanceService.listMyTasks(size: 100)).content);
+    final motelIds = tasks.map((t) => t.motelId).whereType<int>().toSet().toList()..sort();
+    for (final id in motelIds.take(maxMotels)) {
+      await step(() => DeviceService.list(id));
+    }
+  }
+
   static Future<void> _tenant(_Step step) async {
+    // tenant_maintenance_screen: không có danh sách này thì không báo sự cố offline được.
+    await step(() => MaintenanceService.listMine());
     List<ContractResult> active = const [];
     await step(() async => active = await ContractService.listMine());
     List<ContractResult> all = const [];
