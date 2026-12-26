@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/maintenance")
@@ -39,8 +40,10 @@ public class MaintenanceController {
             @RequestParam(value = "category", required = false) String category,
             @RequestParam("description") String description,
             @RequestParam(value = "priority", required = false) String priority,
-            @RequestParam(value = "files", required = false) List<MultipartFile> files) {
-        CreateTicketCommand command = new CreateTicketCommand(roomId, category, description, priority, files);
+            @RequestParam(value = "files", required = false) List<MultipartFile> files,
+            @RequestParam(value = "clientRequestId", required = false) UUID clientRequestId) {
+        CreateTicketCommand command = new CreateTicketCommand(
+                roomId, category, description, priority, files, clientRequestId);
         MaintenanceTicketResult result = maintenanceService.createTicket(command);
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(result, "Ticket created successfully"));
     }

@@ -70,6 +70,15 @@ public class MaintenanceService {
     public MaintenanceTicketResult createTicket(CreateTicketCommand command) {
         UUID reporterId = SecurityUtils.getCurrentUserId();
 
+        // App gửi lại khi mất phản hồi: trả phiếu đã tạo, trước khi tải ảnh để không tải trùng
+        if (command.clientRequestId() != null) {
+            Optional<MaintenanceTicketEntity> existing = ticketRepository
+                    .findByReportedByAndClientRequestId(reporterId, command.clientRequestId());
+            if (existing.isPresent()) {
+                return toResult(existing.get());
+            }
+        }
+
         Room room = roomRepository.findById(command.roomId())
                 .orElseThrow(() -> BaseException.notFound("Room", command.roomId()));
 
@@ -91,6 +100,7 @@ public class MaintenanceService {
         MaintenanceTicketEntity ticket = new MaintenanceTicketEntity();
         ticket.setRoomId(room.getId());
         ticket.setReportedBy(reporterId);
+        ticket.setClientRequestId(command.clientRequestId());
         
         String cat = MaintenanceCategory.OTHER.name();
         if (command.category() != null && !command.category().isBlank()) {
