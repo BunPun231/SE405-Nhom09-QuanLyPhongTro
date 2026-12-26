@@ -9,5 +9,6 @@ public record CreateTicketCommand(
         String category,
         String description,
         String priority,
-        List<MultipartFile> beforeImageFiles
+        List<MultipartFile> beforeImageFiles,
+        UUID clientRequestId
 ) {}

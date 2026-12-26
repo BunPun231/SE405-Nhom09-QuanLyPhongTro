@@ -28,6 +28,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -232,5 +233,62 @@ class MaintenanceServiceTest {
         verify(detailRepository).save(argThat(detail -> detail.getDeviceId() == null && detail.getQuantityUsed() == 0));
         verify(deviceRepository, never()).save(any());
         verify(deviceMovementLogJpaRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Create ticket resent with the same clientRequestId: returns the saved ticket, no upload, no save")
+    void createTicket_sameClientRequestId_returnsExisting() {
+        UUID clientRequestId = UUID.randomUUID();
+        MaintenanceTicketEntity existing = new MaintenanceTicketEntity();
+        existing.setId(10L);
+        existing.setRoomId(101L);
+        existing.setReportedBy(currentUserId);
+        existing.setStatus(MaintenanceStatus.OPEN.name());
+
+        when(ticketRepository.findByReportedByAndClientRequestId(currentUserId, clientRequestId))
+                .thenReturn(Optional.of(existing));
+
+        CreateTicketCommand command = new CreateTicketCommand(101L, "OTHER", "Hỏng đèn", "MEDIUM",
+                List.of(mock(MultipartFile.class)), clientRequestId);
+
+        MaintenanceTicketResult result = maintenanceService.createTicket(command);
+
+        assertThat(result.id()).isEqualTo(10L);
+        verifyNoInteractions(cloudinaryService);
+        verify(ticketRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Create ticket with a new clientRequestId: the saved ticket carries it")
+    void createTicket_newClientRequestId_savesIt() {
+        UUID clientRequestId = UUID.randomUUID();
+        Room room = new Room();
+        room.setId(101L);
+
+        when(ticketRepository.findByReportedByAndClientRequestId(currentUserId, clientRequestId))
+                .thenReturn(Optional.empty());
+        when(roomRepository.findById(101L)).thenReturn(Optional.of(room));
+        when(ticketRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        maintenanceService.createTicket(new CreateTicketCommand(
+                101L, "OTHER", "Hỏng đèn", "MEDIUM", null, clientRequestId));
+
+        verify(ticketRepository).save(argThat(ticket -> clientRequestId.equals(ticket.getClientRequestId())));
+    }
+
+    @Test
+    @DisplayName("Create ticket without clientRequestId (web): no lookup, ticket is saved")
+    void createTicket_withoutClientRequestId_saves() {
+        Room room = new Room();
+        room.setId(101L);
+
+        when(roomRepository.findById(101L)).thenReturn(Optional.of(room));
+        when(ticketRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        maintenanceService.createTicket(new CreateTicketCommand(
+                101L, "OTHER", "Hỏng đèn", "MEDIUM", null, null));
+
+        verify(ticketRepository, never()).findByReportedByAndClientRequestId(any(), any());
+        verify(ticketRepository).save(any());
     }
 }

@@ -155,4 +155,63 @@ class MeterReadingServiceTest {
         assertThat(result.readingImageUrl()).isEqualTo("https://img/x.jpg");
         assertThat(result.rejectReason()).isNull();
     }
+
+    @Test
+    @DisplayName("Resending an approved reading with the same value by the same submitter returns it")
+    void submit_resentApprovedReading_returnsIt() throws Exception {
+        stubApprovedReading(userId, "150");
+
+        var result = meterReadingService.submit(new MeterReadingSubmitCommand(
+                10L, 88L, LocalDate.of(2026, 6, 1), new BigDecimal("150.00"), null, new byte[]{1, 2, 3}, "image/jpeg"));
+
+        assertThat(result.id()).isEqualTo(9L);
+        assertThat(result.status()).isEqualTo("APPROVED");
+        verify(meterReadingRepository, never()).save(any());
+        verifyNoInteractions(eventPublisher, cloudinaryService);
+    }
+
+    @Test
+    @DisplayName("An approved reading with a different value still rejects the submission")
+    void submit_approvedWithDifferentValue_throws() {
+        stubApprovedReading(userId, "150");
+
+        assertAlreadyApproved("160");
+    }
+
+    @Test
+    @DisplayName("An approved reading submitted by someone else still rejects the submission")
+    void submit_approvedBySomeoneElse_throws() {
+        stubApprovedReading(UUID.randomUUID(), "150");
+
+        assertAlreadyApproved("150");
+    }
+
+    private void stubApprovedReading(UUID submittedBy, String value) {
+        Room room = new Room();
+        room.setId(10L);
+        room.setStatus(RoomStatus.RENTED);
+        ServiceUsage usage = new ServiceUsage();
+        usage.setId(55L);
+
+        MeterReading approved = new MeterReading();
+        approved.setId(9L);
+        approved.setServiceUsageId(55L);
+        approved.setStatus(MeterReading.MeterReadingStatus.APPROVED);
+        approved.setSubmittedBy(submittedBy);
+        approved.setNewReading(new BigDecimal(value));
+
+        LocalDate month = LocalDate.of(2026, 6, 1);
+        when(roomRepository.findById(10L)).thenReturn(Optional.of(room));
+        when(serviceUsageRepository.findActiveByRoomIdAndServiceId(10L, 88L)).thenReturn(Optional.of(usage));
+        when(meterReadingRepository.existsByServiceUsageIdAndBillingMonthAndStatus(55L, month, "APPROVED")).thenReturn(true);
+        when(meterReadingRepository.findByRoomIdAndBillingMonth(10L, month)).thenReturn(List.of(approved));
+    }
+
+    private void assertAlreadyApproved(String value) {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> meterReadingService.submit(
+                        new MeterReadingSubmitCommand(10L, 88L, LocalDate.of(2026, 6, 1), new BigDecimal(value), null)))
+                .isInstanceOf(com.roomrental.common.exception.BaseException.class)
+                .hasMessageContaining("Phòng đã có chỉ số được duyệt cho tháng này");
+        verify(meterReadingRepository, never()).save(any());
+    }
 }

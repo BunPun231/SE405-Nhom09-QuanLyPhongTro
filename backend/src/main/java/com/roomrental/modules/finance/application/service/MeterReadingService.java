@@ -27,6 +27,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -77,6 +78,18 @@ public class MeterReadingService {
             serviceUsageId, billingMonth, MeterReadingStatus.APPROVED.name()
         );
         if (hasApproved) {
+            // Chỉ số của Quản lý được duyệt ngay, nên gửi lại (mất phản hồi) phải trả bản đã lưu thay vì báo lỗi
+            Optional<MeterReading> resent = meterReadingRepository
+                    .findByRoomIdAndBillingMonth(command.roomId(), billingMonth).stream()
+                    .filter(r -> serviceUsageId.equals(r.getServiceUsageId()))
+                    .filter(r -> r.getStatus() == MeterReadingStatus.APPROVED)
+                    .filter(r -> actorId.equals(r.getSubmittedBy()))
+                    .filter(r -> r.getNewReading() != null && command.newReading() != null
+                            && r.getNewReading().compareTo(command.newReading()) == 0)
+                    .findFirst();
+            if (resent.isPresent()) {
+                return toResult(resent.get(), null);
+            }
             throw BaseException.badRequest("Phòng đã có chỉ số được duyệt cho tháng này");
         }
 
