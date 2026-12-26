@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -64,12 +65,17 @@ class OfflineCache {
     RegExp(r'/payment-info'), // thông tin chuyển khoản VietQR
     RegExp(r'^/api/faces'), // dữ liệu khuôn mặt
     RegExp(r'^/api(/v1)?/auth'), // đăng nhập, làm mới phiên
+    RegExp(r'^/api/v1/(activity|audit)-logs'), // oldValue/newValue có thể chứa số CCCD
   ];
+
+  /// API tìm khách thuê: người dùng có thể gõ số CCCD, mà tham số lại nằm trong khóa lưu.
+  static final _textSearch = RegExp(r'^/api/residents/(search|history)$');
 
   /// Khóa lưu của một lần GET, hoặc null nếu không được lưu (chưa đăng nhập, API cấm lưu, web).
   static String? keyFor(Uri uri, {required String? userId, required String? tenantId}) {
     if (kIsWeb || userId == null || userId.isEmpty) return null;
     if (_neverCache.any((r) => r.hasMatch(uri.path))) return null;
+    if (_textSearch.hasMatch(uri.path) && (uri.queryParameters['q'] ?? '').trim().isNotEmpty) return null;
     final params = uri.queryParametersAll.entries.toList()..sort((a, b) => a.key.compareTo(b.key));
     final query = [
       for (final e in params)
@@ -133,26 +139,50 @@ class OfflineCache {
     'refreshToken',
   };
 
+  /// Mọi khóa nhắc tới CCCD (vd. primaryResidentIdCardNumber).
+  static final _idCardKey = RegExp(r'idcard|cccd', caseSensitive: false);
+
   static final _base64Like = RegExp(r'^[A-Za-z0-9+/=\r\n_-]+$');
 
   /// Bản sao của [data] không còn số/ảnh CCCD và ảnh nhúng. Giữ nguyên cấu trúc để
-  /// các hàm fromJson vẫn đọc được (trường bị bỏ thành null).
+  /// các hàm fromJson vẫn đọc được (trường bị bỏ thành null; ảnh nhúng nằm trong
+  /// danh sách thì bỏ hẳn, không để phần tử null).
   static dynamic sanitize(dynamic data) {
     if (data is Map) {
       return {
         for (final e in data.entries)
-          e.key.toString(): _droppedKeys.contains(e.key) ? null : sanitize(e.value),
+          e.key.toString(): _isDroppedKey(e.key.toString()) ? null : sanitize(e.value),
       };
     }
-    if (data is List) return [for (final v in data) sanitize(v)];
+    if (data is List) {
+      return [
+        for (final v in data)
+          if (!(v is String && _isEmbeddedFile(v))) sanitize(v),
+      ];
+    }
     if (data is String && _isEmbeddedFile(data)) return null;
     return data;
   }
+
+  static bool _isDroppedKey(String key) => _droppedKeys.contains(key) || _idCardKey.hasMatch(key);
 
   static bool _isEmbeddedFile(String s) {
     if (s.startsWith('data:')) return true;
     return s.length > 1000 && _base64Like.hasMatch(s);
   }
+}
+
+/// Đánh dấu các request chạy ngầm (tải sẵn): chạy trong [run] thì không bật, không
+/// tắt banner; chỉ ghi nhận vào [wentOffline] là đã mất mạng.
+class OfflineQuiet {
+  static final Object _zoneKey = Object();
+
+  bool wentOffline = false;
+
+  /// Dấu của zone đang chạy, null nếu là request bình thường.
+  static OfflineQuiet? get current => Zone.current[_zoneKey] as OfflineQuiet?;
+
+  Future<T> run<T>(Future<T> Function() body) => runZoned(body, zoneValues: {_zoneKey: this});
 }
 
 /// Trạng thái "đang xem bản lưu offline" cho banner.
@@ -164,12 +194,22 @@ class OfflineStatus {
 
   static final savedAt = ValueNotifier<DateTime?>(null);
 
+  /// Lần gần nhất một màn hình được trả bản lưu.
+  static DateTime? _lastServed;
+
   static void showingCache(DateTime time) {
+    _lastServed = DateTime.now();
     final current = savedAt.value;
     if (current == null || time.isBefore(current)) savedAt.value = time;
   }
 
-  static void backOnline() {
+  /// Dữ liệu đã đến từ máy chủ. Có [requestStartedAt] thì chỉ tắt banner khi request đó
+  /// bắt đầu sau lần trả bản lưu gần nhất (request cũ trả về muộn không nói lên là đã có mạng).
+  /// Không có tham số thì luôn tắt.
+  static void backOnline({DateTime? requestStartedAt}) {
+    final served = _lastServed;
+    if (requestStartedAt != null && served != null && requestStartedAt.isBefore(served)) return;
+    _lastServed = null;
     if (savedAt.value != null) savedAt.value = null;
   }
 }

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../core/offline/offline_cache.dart';
 import '../../core/offline/offline_prefetch.dart';
 import '../../core/models/app_models.dart';
 import '../../core/network/api_client.dart';
@@ -68,11 +69,27 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   /// Chưa có API thông báo cho app: để trống, không hiển thị dữ liệu mẫu.
   final List<NotificationItem> _notifications = [];
 
+  bool _wasOffline = OfflineStatus.savedAt.value != null;
+
+  /// Banner vừa tắt (có mạng lại): tải sẵn lần nữa.
+  void _onOfflineStatusChanged() {
+    final offline = OfflineStatus.savedAt.value != null;
+    if (_wasOffline && !offline) OfflinePrefetch.run(widget.initialRole);
+    _wasOffline = offline;
+  }
+
+  @override
+  void dispose() {
+    OfflineStatus.savedAt.removeListener(_onOfflineStatusChanged);
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
     _currentRole = widget.initialRole;
     UserSession.displayName.value = widget.userName;
+    OfflineStatus.savedAt.addListener(_onOfflineStatusChanged);
     // Đang có mạng thì tải sẵn các danh sách chính để xem được khi mất mạng.
     WidgetsBinding.instance.addPostFrameCallback((_) => OfflinePrefetch.run(widget.initialRole));
     _currentPage = _defaultPageForRole(widget.initialRole);

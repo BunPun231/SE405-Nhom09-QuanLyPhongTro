@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../models/app_models.dart';
+import '../network/api_client.dart';
 import '../services/contract_service.dart';
 import '../services/invoice_service.dart';
 import '../services/meter_reading_service.dart';
@@ -20,92 +21,131 @@ class OfflinePrefetch {
   static const maxMotels = 5;
   static const minInterval = Duration(minutes: 10);
 
+  /// Lần gần nhất tải sẵn trọn vẹn, và phiên của lần đó.
   static DateTime? _lastRun;
-  static bool _running = false;
+  static int? _lastSession;
+
+  /// Phiên đang được tải sẵn, null nếu không có lượt nào đang chạy.
+  static int? _runningSession;
 
   static Future<void> run(UserRole role) async {
-    if (kIsWeb || !OfflineCache.isReady || _running) return;
+    if (kIsWeb || !OfflineCache.isReady || ApiClient.accessToken == null) return;
+    final session = ApiClient.session;
+    if (_runningSession == session) return;
     final last = _lastRun;
-    if (last != null && DateTime.now().difference(last) < minInterval) return;
-    _running = true;
-    _lastRun = DateTime.now();
-    try {
-      switch (role) {
-        case UserRole.manager:
-          await _manager();
-          break;
-        case UserRole.tenant:
-          await _tenant();
-          break;
-        default:
-          break;
+    // Đăng xuất, hết phiên hoặc đổi tài khoản thì không tính lần tải trước.
+    if (last != null && _lastSession == session && DateTime.now().difference(last) < minInterval) return;
+    _runningSession = session;
+    final quiet = OfflineQuiet();
+
+    /// Gọi [load]; mất mạng hoặc hết phiên thì dừng cả lượt.
+    Future<void> step(Future<Object?> Function() load) async {
+      void check() {
+        if (quiet.wentOffline || ApiClient.accessToken == null || ApiClient.session != session) {
+          throw const _Stopped();
+        }
       }
-    } finally {
-      _running = false;
-    }
-  }
 
-  /// Gọi [load]; trả false nếu đang offline (lúc đó dừng tải sẵn, vì chỉ đọc lại bản lưu).
-  static Future<bool> _step(Future<Object?> Function() load) async {
+      check();
+      try {
+        await load();
+      } catch (_) {
+        // Một danh sách lỗi (vd. không có quyền) không chặn các danh sách khác.
+      }
+      check();
+    }
+
     try {
-      await load();
-    } catch (_) {
-      // Một danh sách lỗi (vd. không có quyền) không chặn các danh sách khác.
+      await quiet.run(() async {
+        switch (role) {
+          case UserRole.manager:
+            await _manager(step);
+            break;
+          case UserRole.tenant:
+            await _tenant(step);
+            break;
+          default:
+            break;
+        }
+      });
+      _lastRun = DateTime.now();
+      _lastSession = session;
+    } on _Stopped {
+      // Chưa tải xong: để lần sau tải lại ngay.
+    } finally {
+      if (_runningSession == session) _runningSession = null;
     }
-    return OfflineStatus.savedAt.value == null;
   }
 
-  static Future<void> _manager() async {
+  static Future<void> _manager(_Step step) async {
     // manager_dashboard_screen
-    if (!await _step(ReportService.getDashboardSummary)) return;
+    await step(ReportService.getDashboardSummary);
 
     // manager_rooms_screen, manager_contracts_screen, manager_invoices_screen
     PageResponse<MotelResult>? motels;
-    if (!await _step(() async => motels = await MotelService.list())) return;
-    await _step(() => MotelService.list(size: 100));
-    await _step(() => MotelService.list(size: 50));
+    await step(() async => motels = await MotelService.list());
+    await step(() => MotelService.list(size: 100));
+    await step(() => MotelService.list(size: 50));
 
     for (final m in (motels?.content ?? const <MotelResult>[]).take(maxMotels)) {
-      if (!await _step(() => RoomService.list(m.id))) return; // phòng
-      await _step(() => RoomService.list(m.id, size: 500)); // hợp đồng
-      await _step(() => RoomService.list(m.id, size: 200)); // hóa đơn
-      await _step(() => RoomService.list(m.id, size: 300)); // chỉ số
-      await _step(() => ServiceService.list(m.id));
-      await _step(() => ContractService.listByMotel(m.id));
+      await step(() => RoomService.list(m.id)); // phòng
+      await step(() => RoomService.list(m.id, size: 500)); // hợp đồng
+      await step(() => RoomService.list(m.id, size: 200)); // hóa đơn
+      await step(() => RoomService.list(m.id, size: 300)); // chỉ số
+      await step(() => ServiceService.list(m.id));
+      await step(() => ContractService.listByMotel(m.id));
     }
 
     // manager_invoices_screen (mặc định: mọi khu, mọi trạng thái, mọi kỳ)
-    await _step(() => InvoiceService.list(status: '', page: 0, size: InvoiceService.pageSize));
-    // manager_tenants_screen, manager_contracts_screen
-    await _step(() => ResidentService.search());
-    await _step(() => ResidentService.list(page: 0, size: 100));
-    // manager_utility_reading_screen
-    await _step(() => MeterReadingApi.list(size: 2000));
+    await step(() => InvoiceService.list(status: '', page: 0, size: InvoiceService.pageSize));
+    // manager_tenants_screen
+    await step(() => ResidentService.search());
+    // manager_contracts_screen: tải mọi trang khách thuê (tối đa 10) để lấy tên.
+    var page = 0;
+    var totalPages = 1;
+    while (page < totalPages && page < 10) {
+      await step(() async => totalPages = (await ResidentService.list(page: page, size: 100)).totalPages);
+      page++;
+    }
+    // manager_utility_reading_screen. Dịch vụ từng phòng (mỗi phòng một request) không tải sẵn.
+    await step(() => MeterReadingApi.list(size: 2000));
   }
 
-  static Future<void> _tenant() async {
+  static Future<void> _tenant(_Step step) async {
     List<ContractResult> active = const [];
-    if (!await _step(() async => active = await ContractService.listMine())) return;
+    await step(() async => active = await ContractService.listMine());
     List<ContractResult> all = const [];
-    await _step(() async => all = await ContractService.listMine(activeOnly: false));
+    await step(() async => all = await ContractService.listMine(activeOnly: false));
 
-    final ids = {...active.map((c) => c.id), ...all.map((c) => c.id)};
-    for (final id in ids) {
-      if (!await _step(() => ContractService.getDetail(id))) return;
+    final details = <int, ContractDetailResult>{};
+    for (final id in {...active.map((c) => c.id), ...all.map((c) => c.id)}) {
+      await step(() async => details[id] = await ContractService.getDetail(id));
     }
 
     // tenant_home_screen, tenant_invoices_screen
-    await _step(() => InvoiceService.listMine());
-    await _step(() => InvoiceService.listMine(status: '', page: 0, size: InvoiceService.pageSize));
+    await step(() => InvoiceService.listMine());
+    await step(() => InvoiceService.listMine(status: '', page: 0, size: InvoiceService.pageSize));
 
     // tenant_utility_reading_screen
     if (active.isNotEmpty) {
       final contract = active.first;
-      try {
-        final motelId = (await ContractService.getDetail(contract.id)).motelId;
-        if (motelId != null) await _step(() => ServiceService.listByRoom(motelId, contract.roomId));
-      } catch (_) {}
-      await _step(() => MeterReadingApi.list(roomId: contract.roomId));
+      final detail = details[contract.id];
+      final motelId = detail?.motelId;
+      if (motelId != null) {
+        // Chi tiết hợp đồng thiếu số phòng thì màn hình hỏi thêm phòng.
+        if ((detail?.roomNumber?.trim() ?? '').isEmpty) {
+          await step(() => RoomService.get(motelId, contract.roomId));
+        }
+        await step(() => ServiceService.listByRoom(motelId, contract.roomId));
+      }
+      await step(() => MeterReadingApi.list(roomId: contract.roomId));
     }
   }
+}
+
+typedef _Step = Future<void> Function(Future<Object?> Function() load);
+
+/// Dừng lượt tải sẵn (mất mạng hoặc hết phiên).
+class _Stopped implements Exception {
+  const _Stopped();
 }
