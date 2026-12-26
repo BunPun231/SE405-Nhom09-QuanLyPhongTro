@@ -19,10 +19,10 @@ public class MoveOutNoticeStrategy implements ContractAdjustmentStrategy {
     public Long process(Contract contract, ContractAdjustmentRequest request) {
         LocalDate intendedMoveOutDate = request.intendedMoveOutDate();
         if (intendedMoveOutDate == null) {
-            throw BaseException.badRequest("intendedMoveOutDate: required");
+            throw BaseException.badRequest("Vui lòng chọn ngày dự kiến trả phòng");
         }
         if (intendedMoveOutDate.isBefore(LocalDate.now())) {
-            throw BaseException.badRequest("intendedMoveOutDate: must be today or later");
+            throw BaseException.badRequest("Ngày dự kiến trả phòng phải từ hôm nay trở đi");
         }
         contract.setIntendedMoveOutDate(intendedMoveOutDate);
         return null; // No appendix created for MOVE_OUT_NOTICE

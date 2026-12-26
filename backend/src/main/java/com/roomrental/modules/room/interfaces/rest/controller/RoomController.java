@@ -82,7 +82,7 @@ public class RoomController {
     public ResponseEntity<ApiResponse<RoomResult>> get(
             @PathVariable Long motelId, @PathVariable String roomId) {
         Long decoded = hashidsCodec.decode(roomId);
-        if (decoded == null) throw BaseException.badRequest("roomId: invalid");
+        if (decoded == null) throw BaseException.badRequest("Phòng không hợp lệ");
         return ResponseEntity.ok(ApiResponse.ok(roomService.get(motelId, decoded)));
     }
 
@@ -93,7 +93,7 @@ public class RoomController {
             @PathVariable Long motelId, @PathVariable String roomId,
             @RequestBody RoomUpdateRequest body) {
         Long decoded = hashidsCodec.decode(roomId);
-        if (decoded == null) throw BaseException.badRequest("roomId: invalid");
+        if (decoded == null) throw BaseException.badRequest("Phòng không hợp lệ");
         RoomResult result = roomService.update(motelId, decoded, new RoomUpdateCommand(
             body.roomNumber(), body.floor(), body.area(), body.basePrice(), null, body.description()
         ));
@@ -107,7 +107,7 @@ public class RoomController {
             @PathVariable Long motelId, @PathVariable String roomId,
             @Valid @RequestBody RoomStatusRequest body) {
         Long decoded = hashidsCodec.decode(roomId);
-        if (decoded == null) throw BaseException.badRequest("roomId: invalid");
+        if (decoded == null) throw BaseException.badRequest("Phòng không hợp lệ");
         return ResponseEntity.ok(ApiResponse.ok(roomService.updateStatus(motelId, decoded, body.status())));
     }
 
@@ -117,7 +117,7 @@ public class RoomController {
     public ResponseEntity<ApiResponse<Void>> delete(
             @PathVariable Long motelId, @PathVariable String roomId) {
         Long decoded = hashidsCodec.decode(roomId);
-        if (decoded == null) throw BaseException.badRequest("roomId: invalid");
+        if (decoded == null) throw BaseException.badRequest("Phòng không hợp lệ");
         roomService.delete(motelId, decoded);
         return ResponseEntity.ok(ApiResponse.ok("Room deleted"));
     }

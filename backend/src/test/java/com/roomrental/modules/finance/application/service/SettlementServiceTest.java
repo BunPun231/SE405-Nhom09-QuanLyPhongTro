@@ -169,7 +169,7 @@ class SettlementServiceTest {
                         1L, LocalDate.of(2026, 6, 2), null, null,
                         List.of(new DamageItemInput("Vo kinh cua so", new BigDecimal("500000"), null)))))
                 .isInstanceOf(com.roomrental.common.exception.BaseException.class)
-                .hasMessageContaining("anh bang chung");
+                .hasMessageContaining("ảnh bằng chứng");
     }
 
     @Test

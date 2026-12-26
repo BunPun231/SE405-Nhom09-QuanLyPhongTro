@@ -56,7 +56,7 @@ public class RoomService {
     @Transactional(rollbackFor = Exception.class)
     public List<RoomResult> createBulk(Long motelId, List<RoomCreateCommand> commands) {
         if (commands == null || commands.isEmpty()) {
-            throw BaseException.badRequest("rooms: required");
+            throw BaseException.badRequest("Vui lòng nhập danh sách phòng");
         }
 
         List<RoomResult> results = new ArrayList<>();
@@ -70,10 +70,10 @@ public class RoomService {
         Motel motel = requireMotel(motelId);
 
         if (roomRepository.existsByMotelIdAndRoomNumber(motelId, command.roomNumber())) {
-            throw BaseException.conflict("Room number '" + command.roomNumber() + "' already exists in this motel");
+            throw BaseException.conflict("Số phòng '" + command.roomNumber() + "' đã tồn tại trong khu trọ này");
         }
         if (command.floor() > motel.getTotalFloors()) {
-            throw BaseException.badRequest("Floor " + command.floor() + " exceeds motel total floors (" + motel.getTotalFloors() + ")");
+            throw BaseException.badRequest("Tầng " + command.floor() + " vượt quá số tầng của khu trọ (" + motel.getTotalFloors() + ")");
         }
 
         Room room = new Room();
@@ -122,7 +122,7 @@ public class RoomService {
         if (command.roomNumber() != null && !command.roomNumber().isBlank()) {
             if (!command.roomNumber().equals(room.getRoomNumber())
                     && roomRepository.existsByMotelIdAndRoomNumber(motelId, command.roomNumber())) {
-                throw BaseException.conflict("Room number '" + command.roomNumber() + "' already exists");
+                throw BaseException.conflict("Số phòng '" + command.roomNumber() + "' đã tồn tại");
             }
             room.setRoomNumber(command.roomNumber());
         }
@@ -174,7 +174,7 @@ public class RoomService {
         Room room = findRoom(motelId, roomId);
         if (room.getStatus() != RoomStatus.EMPTY) {
             throw new BaseException(HttpStatus.CONFLICT, "ROOM_NOT_EMPTY",
-                    "Can only delete rooms with EMPTY status. Current status: " + room.getStatus());
+                    "Chỉ xóa được phòng đang Trống. Hãy kết thúc hợp đồng hoặc đổi trạng thái phòng trước.");
         }
         room.setDeleted(true);
         roomRepository.save(room);
@@ -203,7 +203,7 @@ public class RoomService {
         try {
             return RoomStatus.valueOf(status);
         } catch (IllegalArgumentException e) {
-            throw BaseException.badRequest("Invalid room status: " + status);
+            throw BaseException.badRequest("Trạng thái phòng không hợp lệ: " + status);
         }
     }
 

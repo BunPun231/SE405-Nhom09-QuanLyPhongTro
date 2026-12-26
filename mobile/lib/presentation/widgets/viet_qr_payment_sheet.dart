@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/services/invoice_service.dart';
+import '../../core/utils/error_text.dart';
 
 String _fmt(double v) => formatVnd(v, withSymbol: false);
 
@@ -43,7 +44,7 @@ class _VietQrInlinePanelState extends State<VietQrInlinePanel> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          _error = e.toString().replaceFirst('Exception: ', '');
+          _error = errorText(e);
           _loading = false;
         });
       }
@@ -235,7 +236,7 @@ class _VietQrPaymentSheetState extends State<VietQrPaymentSheet> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          _error = e.toString().replaceFirst('Exception: ', '');
+          _error = errorText(e);
           _isLoading = false;
         });
       }

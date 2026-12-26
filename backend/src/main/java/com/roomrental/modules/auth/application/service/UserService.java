@@ -47,7 +47,7 @@ public class UserService {
             String newEmail = request.email().trim().toLowerCase(Locale.ROOT);
             if (!newEmail.equalsIgnoreCase(user.getEmail())) {
                 if (userRepository.existsByEmailAndIdNot(newEmail, userId)) {
-                    throw new BaseException(HttpStatus.CONFLICT, "EMAIL_EXISTS", "Email is already registered by another user");
+                    throw new BaseException(HttpStatus.CONFLICT, "EMAIL_EXISTS", "Email đã được người khác sử dụng");
                 }
                 user.setEmail(newEmail);
             }
@@ -57,7 +57,7 @@ public class UserService {
             String newPhone = request.phone().trim();
             if (!newPhone.equals(user.getPhone())) {
                 if (userRepository.existsByPhoneAndIdNot(newPhone, userId)) {
-                    throw new BaseException(HttpStatus.CONFLICT, "PHONE_EXISTS", "Phone number is already registered by another user");
+                    throw new BaseException(HttpStatus.CONFLICT, "PHONE_EXISTS", "Số điện thoại đã được người khác sử dụng");
                 }
                 user.setPhone(newPhone);
             }
@@ -112,7 +112,7 @@ public class UserService {
                 .orElseThrow(() -> BaseException.notFound("User", managerId));
 
         if (user.getRole() != UserRole.MANAGER) {
-            throw new BaseException(HttpStatus.BAD_REQUEST, "INVALID_ROLE", "User is not a manager");
+            throw new BaseException(HttpStatus.BAD_REQUEST, "INVALID_ROLE", "Người dùng này không phải chủ trọ");
         }
 
         user.setStatus(newStatus);

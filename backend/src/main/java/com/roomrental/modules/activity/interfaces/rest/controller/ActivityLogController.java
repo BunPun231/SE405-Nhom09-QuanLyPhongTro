@@ -69,7 +69,7 @@ public class ActivityLogController {
         ActivityLogResult result = activityLogService.findById(id);
         UUID tenantId = SecurityUtils.requireTenantId();
         if (!result.tenantId().equals(tenantId)) {
-            throw new RuntimeException("Access denied");
+            throw new RuntimeException("Bạn không có quyền thực hiện thao tác này");
         }
         return ResponseEntity.ok(ApiResponse.ok(result, "Success"));
     }

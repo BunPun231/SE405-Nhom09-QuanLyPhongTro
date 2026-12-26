@@ -17,7 +17,7 @@ public class FaceEmbeddingService {
 
     public FaceRecord register(String userId, String name, List<Double> embedding) {
         if (userId == null || userId.isBlank()) {
-            throw new IllegalArgumentException("userId is required");
+            throw new IllegalArgumentException("Thiếu thông tin người dùng");
         }
         if (embedding == null || embedding.isEmpty()) {
             throw new IllegalArgumentException("embedding must not be empty");

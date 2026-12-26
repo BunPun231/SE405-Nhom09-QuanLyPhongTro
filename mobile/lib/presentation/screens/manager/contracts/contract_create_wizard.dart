@@ -16,7 +16,10 @@ import 'contract_ui.dart';
 /// Trả về id hợp đồng khi tạo thành công.
 class ContractCreateWizard extends StatefulWidget {
   final int? initialMotelId;
-  const ContractCreateWizard({super.key, this.initialMotelId});
+
+  /// Chọn sẵn phòng này ở bước "Chọn phòng" (khi mở từ chi tiết phòng).
+  final int? initialRoomId;
+  const ContractCreateWizard({super.key, this.initialMotelId, this.initialRoomId});
 
   @override
   State<ContractCreateWizard> createState() => _ContractCreateWizardState();
@@ -99,6 +102,8 @@ class _ContractCreateWizardState extends State<ContractCreateWizard> {
       }
       _residents = all.where((r) => r.active).toList();
       await _loadRooms();
+      final preset = _rooms.where((r) => r.id == widget.initialRoomId);
+      if (mounted && preset.isNotEmpty) _selectRoom(preset.first);
     } catch (e) {
       _error = Fmt.errorText(e);
     } finally {

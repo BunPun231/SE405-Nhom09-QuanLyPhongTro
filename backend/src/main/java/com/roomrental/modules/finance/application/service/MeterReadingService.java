@@ -67,7 +67,7 @@ public class MeterReadingService {
         Room room = roomRepository.findById(command.roomId())
                 .orElseThrow(() -> BaseException.notFound("Room", command.roomId()));
         if (room.getStatus() == RoomStatus.EMPTY || room.getStatus() == RoomStatus.OUT_OF_BUSINESS) {
-            throw BaseException.badRequest("Cannot submit reading for EMPTY or OUT_OF_BUSINESS room");
+            throw BaseException.badRequest("Không thể ghi chỉ số cho phòng trống hoặc ngừng kinh doanh");
         }
 
         // 1. Validate only 1 APPROVED per billingMonth per service
@@ -77,13 +77,13 @@ public class MeterReadingService {
             serviceUsageId, billingMonth, MeterReadingStatus.APPROVED.name()
         );
         if (hasApproved) {
-            throw BaseException.badRequest("Already has approved reading for this month");
+            throw BaseException.badRequest("Phòng đã có chỉ số được duyệt cho tháng này");
         }
 
         BigDecimal oldReading = resolveOldReading(serviceUsageId);
 
         if (command.newReading().compareTo(oldReading) < 0) {
-            throw BaseException.badRequest("New reading cannot be less than old reading");
+            throw BaseException.badRequest("Chỉ số mới không được nhỏ hơn chỉ số cũ");
         }
 
         String imageUrl = command.readingImageUrl();
@@ -144,7 +144,7 @@ public class MeterReadingService {
         Room room = roomRepository.findById(command.roomId())
                 .orElseThrow(() -> BaseException.notFound("Room", command.roomId()));
         if (room.getStatus() == RoomStatus.EMPTY || room.getStatus() == RoomStatus.OUT_OF_BUSINESS) {
-            throw BaseException.badRequest("Cannot submit reading for EMPTY or OUT_OF_BUSINESS room");
+            throw BaseException.badRequest("Không thể ghi chỉ số cho phòng trống hoặc ngừng kinh doanh");
         }
 
         Long serviceUsageId = resolveActiveServiceUsageId(command.roomId(), command.serviceId());
@@ -154,7 +154,7 @@ public class MeterReadingService {
         OcrResult ocrResult = ocrPort.extractReading(command.imageBytes(), command.mimeType());
         
         if (ocrResult == null || ocrResult.extractedValue() == null) {
-            throw BaseException.badRequest("Failed to extract reading from image");
+            throw BaseException.badRequest("Không đọc được chỉ số từ ảnh. Vui lòng chụp lại rõ nét hơn hoặc nhập tay.");
         }
 
         String imageUrl = null;
@@ -190,7 +190,7 @@ public class MeterReadingService {
             .orElseThrow(() -> BaseException.notFound("MeterReading", id));
 
         if (!reading.canBeApproved()) {
-            throw BaseException.badRequest("Reading is not PENDING");
+            throw BaseException.badRequest("Chỉ số này không còn ở trạng thái chờ duyệt");
         }
 
         // Anomaly logic (BR70.7) - > 130% avg. Skipped for brevity, can add later.
@@ -224,7 +224,7 @@ public class MeterReadingService {
             .orElseThrow(() -> BaseException.notFound("MeterReading", id));
 
         if (!reading.canBeApproved()) {
-            throw BaseException.badRequest("Reading is not PENDING");
+            throw BaseException.badRequest("Chỉ số này không còn ở trạng thái chờ duyệt");
         }
 
         reading.setStatus(MeterReadingStatus.REJECTED);
@@ -313,7 +313,7 @@ public class MeterReadingService {
 
     private LocalDate normalizeBillingMonth(LocalDate billingMonth) {
         if (billingMonth == null) {
-            throw BaseException.badRequest("billingMonth: required");
+            throw BaseException.badRequest("Vui lòng chọn tháng ghi chỉ số");
         }
         return billingMonth.withDayOfMonth(1);
     }

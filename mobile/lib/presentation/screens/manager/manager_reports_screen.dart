@@ -3,6 +3,7 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/services/report_service.dart';
 import '../../../core/services/motel_service.dart';
 import '../../widgets/tap_area.dart';
+import '../../../core/utils/error_text.dart';
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 String _fmt(double v) => v.toStringAsFixed(0).replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]}.');
@@ -54,7 +55,7 @@ class _ManagerReportsScreenState extends State<ManagerReportsScreen> {
       if (mounted) {
         setState(() {
           _isLoading = false;
-          _error = e.toString().replaceFirst('Exception: ', '');
+          _error = errorText(e);
         });
       }
     }
@@ -78,7 +79,7 @@ class _ManagerReportsScreenState extends State<ManagerReportsScreen> {
       }
       if (mounted) setState(() => _isLoading = false);
     } catch (e) {
-      if (mounted) setState(() { _isLoading = false; _error = e.toString().replaceFirst('Exception: ', ''); });
+      if (mounted) setState(() { _isLoading = false; _error = errorText(e); });
     }
   }
 

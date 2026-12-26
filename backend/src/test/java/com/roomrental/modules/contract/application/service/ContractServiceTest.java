@@ -234,7 +234,7 @@ class ContractServiceTest {
 
         assertThatThrownBy(() -> contractService.cancel(1L, "  "))
                 .isInstanceOf(BaseException.class)
-                .hasMessageContaining("ly do");
+                .hasMessageContaining("lý do");
         verify(contractRepository, never()).save(any());
     }
 
@@ -251,7 +251,7 @@ class ContractServiceTest {
 
         assertThatThrownBy(() -> contractService.cancel(1L, "Khach bo coc"))
                 .isInstanceOf(BaseException.class)
-                .hasMessageContaining("cong no");
+                .hasMessageContaining("công nợ");
         verify(contractRepository, never()).save(any());
     }
 
@@ -268,7 +268,7 @@ class ContractServiceTest {
 
         assertThatThrownBy(() -> contractService.cancel(1L, "Thoa thuan lai"))
                 .isInstanceOf(BaseException.class)
-                .hasMessageContaining("Tat toan");
+                .hasMessageContaining("Tất toán");
     }
 
     @Test

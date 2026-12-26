@@ -10,6 +10,7 @@ import '../tenant/meter/meter_widgets.dart';
 import 'meter/meter_review_card.dart';
 
 const _meteredTypes = ['METERED', 'TIERED', 'PER_QUANTITY', 'PER_INDEX'];
+const _idleRoomStatuses = ['EMPTY', 'AVAILABLE', 'OUT_OF_BUSINESS'];
 
 /// Quản lý: đối soát & duyệt chỉ số điện/nước (UC70), tự chốt số có OCR (UC71),
 /// xem lịch sử theo phòng (UC72).
@@ -40,6 +41,10 @@ class _ManagerUtilityReadingScreenState extends State<ManagerUtilityReadingScree
   List<RoomResult> _rooms = [];
   List<ServiceResult> _services = [];
   List<MeterReading> _readings = [];
+
+  /// Dịch vụ tính theo chỉ số mà từng phòng đã đăng ký (roomId → serviceId).
+  /// Phòng không có trong map: chưa tải được danh sách, tạm hiện mọi dịch vụ.
+  Map<int, Set<int>> _roomServiceIds = {};
 
   bool _loading = true;
   String? _error;
@@ -93,12 +98,15 @@ class _ManagerUtilityReadingScreenState extends State<ManagerUtilityReadingScree
       final rooms = await RoomService.list(motelId, size: 300);
       final services = await ServiceService.list(motelId);
       final readings = await MeterReadingApi.list(size: 2000);
-      if (!mounted || motelId != _motelId) return;
       final roomIds = rooms.content.map((r) => r.id).toSet();
+      final motelReadings = readings.where((r) => roomIds.contains(r.roomId)).toList();
+      final roomServices = await _loadRoomServices(motelId, rooms.content, motelReadings);
+      if (!mounted || motelId != _motelId) return;
       setState(() {
         _rooms = rooms.content..sort((a, b) => a.roomNumber.compareTo(b.roomNumber));
         _services = services.where((s) => _meteredTypes.contains(s.chargeType)).toList();
-        _readings = readings.where((r) => roomIds.contains(r.roomId)).toList();
+        _readings = motelReadings;
+        _roomServiceIds = roomServices;
         _loading = false;
       });
     } catch (e) {
@@ -108,6 +116,33 @@ class _ManagerUtilityReadingScreenState extends State<ManagerUtilityReadingScree
         _error = meterErrorText(e);
       });
     }
+  }
+
+  /// Lấy dịch vụ đã đăng ký của các phòng cần chốt số (phòng đang ở, hoặc đã có chỉ số),
+  /// để không hiện ô ghi điện/nước cho phòng chưa đăng ký dịch vụ đó.
+  Future<Map<int, Set<int>>> _loadRoomServices(
+    int motelId,
+    List<RoomResult> rooms,
+    List<MeterReading> readings,
+  ) async {
+    final withReadings = readings.map((r) => r.roomId).toSet();
+    final targets = rooms
+        .where((r) => !_idleRoomStatuses.contains(r.status) || withReadings.contains(r.id))
+        .toList();
+    final result = <int, Set<int>>{};
+    const batch = 8;
+    for (var i = 0; i < targets.length; i += batch) {
+      final chunk = targets.skip(i).take(batch);
+      await Future.wait(chunk.map((room) async {
+        try {
+          final list = await ServiceService.listByRoom(motelId, room.hashid.isNotEmpty ? room.hashid : room.id);
+          result[room.id] = list.where((s) => _meteredTypes.contains(s.chargeType)).map((s) => s.id).toSet();
+        } catch (_) {
+          // Không tải được: bỏ trống để _entries tạm hiện mọi dịch vụ của phòng này.
+        }
+      }));
+    }
+    return result;
   }
 
   Future<void> _refreshReadings() async {
@@ -125,10 +160,18 @@ class _ManagerUtilityReadingScreenState extends State<ManagerUtilityReadingScree
   List<MeterReviewEntry> get _entries {
     final result = <MeterReviewEntry>[];
     for (final room in _rooms) {
-      final hasReading = _readings.any((r) => r.roomId == room.id && r.monthKey == _monthKey);
+      final monthReadings = _readings.where((r) => r.roomId == room.id && r.monthKey == _monthKey).toList();
       // Phòng trống/ngừng kinh doanh không cần chốt số, trừ khi đã có bản ghi.
-      if (!hasReading && ['EMPTY', 'AVAILABLE', 'OUT_OF_BUSINESS'].contains(room.status)) continue;
-      for (final svc in _services) {
+      if (monthReadings.isEmpty && _idleRoomStatuses.contains(room.status)) continue;
+      // Chỉ hiện dịch vụ phòng đã đăng ký (giữ lại dịch vụ đã có bản ghi kỳ này).
+      // Phòng không đăng ký dịch vụ tính theo chỉ số nào thì không hiện.
+      final registered = _roomServiceIds[room.id];
+      final roomServices = registered == null
+          ? _services
+          : _services
+              .where((s) => registered.contains(s.id) || monthReadings.any((r) => r.serviceId == s.id))
+              .toList();
+      for (final svc in roomServices) {
         final candidates = _readings
             .where((r) => r.roomId == room.id && r.serviceId == svc.id && r.monthKey == _monthKey)
             .toList()

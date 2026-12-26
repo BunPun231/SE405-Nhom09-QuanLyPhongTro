@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/services/report_service.dart';
 import '../../widgets/tap_area.dart';
+import '../../../core/utils/error_text.dart';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 String _fmtCurrency(double v) {
@@ -127,7 +128,7 @@ class _ManagerDashboardScreenState extends State<ManagerDashboardScreen> {
     } catch (e) {
       if (mounted) setState(() {
         _isLoading = false;
-        _error = e.toString().replaceFirst('Exception: ', '');
+        _error = errorText(e);
       });
     }
   }

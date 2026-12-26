@@ -114,7 +114,7 @@ public class ServiceController {
             try {
                 decoded = Long.parseLong(roomId);
             } catch (NumberFormatException e) {
-                throw BaseException.badRequest("roomId: invalid");
+                throw BaseException.badRequest("Phòng không hợp lệ");
             }
         }
         return ResponseEntity.ok(ApiResponse.ok(svc.listByRoom(motelId, decoded)));

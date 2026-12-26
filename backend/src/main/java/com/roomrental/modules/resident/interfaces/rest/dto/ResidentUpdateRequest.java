@@ -14,11 +14,11 @@ public record ResidentUpdateRequest(
         String idCardNumber,
         String idCardFrontUrl,
         String idCardBackUrl,
-        @Pattern(regexp = "^((84|0)(3|5|7|8|9)[0-9]{8})?$", message = "Invalid phone format")
+        @Pattern(regexp = "^((84|0)(3|5|7|8|9)[0-9]{8})?$", message = "Số điện thoại không đúng định dạng")
         String phone,
         String notes,
         LocalDate dateOfBirth,
-        @Pattern(regexp = "^(MALE|FEMALE|OTHER)?$", message = "Invalid gender")
+        @Pattern(regexp = "^(MALE|FEMALE|OTHER)?$", message = "Giới tính không hợp lệ")
         String gender,
         String avatarUrl
 ) {

@@ -121,23 +121,23 @@ public class ContractService {
         
         // Validate input
         if (command.roomId() == null || command.roomId() <= 0) {
-            throw BaseException.badRequest("roomId: must be valid");
+            throw BaseException.badRequest("Phòng không hợp lệ");
         }
         if ((command.primaryResidentUserId() == null || command.primaryResidentUserId().isBlank())
                 && (command.primaryResidentPhone() == null || command.primaryResidentPhone().isBlank())) {
-            throw BaseException.badRequest("primaryResidentUserId or primaryResidentPhone: required");
+            throw BaseException.badRequest("Vui lòng chọn khách thuê có sẵn hoặc nhập thông tin khách mới");
         }
         if (command.rentPrice() == null || command.rentPrice().compareTo(BigDecimal.ZERO) <= 0) {
-            throw BaseException.badRequest("rentPrice: must be positive");
+            throw BaseException.badRequest("Giá thuê phải lớn hơn 0");
         }
         if (command.startDate() == null || command.endDate() == null) {
-            throw BaseException.badRequest("startDate and endDate: required");
+            throw BaseException.badRequest("Vui lòng chọn ngày bắt đầu và ngày kết thúc");
         }
         if (!command.endDate().isAfter(command.startDate())) {
-            throw BaseException.badRequest("endDate: must be after startDate");
+            throw BaseException.badRequest("Ngày kết thúc phải sau ngày bắt đầu");
         }
         if (command.depositAmount() == null || command.depositAmount().compareTo(BigDecimal.ZERO) <= 0) {
-            throw BaseException.badRequest("depositAmount: must be positive");
+            throw BaseException.badRequest("Tiền cọc phải lớn hơn 0");
         }
 
         Room room = roomRepository.findById(command.roomId())
@@ -147,10 +147,10 @@ public class ContractService {
             .orElseThrow(() -> BaseException.notFound("Motel", motelId));
 
         if (room.getStatus() != RoomStatus.EMPTY && room.getStatus() != RoomStatus.DEPOSITED) {
-            throw BaseException.conflict("Room must be EMPTY or DEPOSITED to create contract");
+            throw BaseException.conflict("Chỉ lập được hợp đồng cho phòng Trống hoặc Đặt cọc");
         }
         if (contractRepository.existsActiveByRoomId(tenantId, room.getId())) {
-            throw BaseException.conflict("Room already has an active contract");
+            throw BaseException.conflict("Phòng đã có hợp đồng đang hiệu lực");
         }
 
         UUID primaryResidentId = resolvePrimaryResident(tenantId, command);
@@ -227,10 +227,10 @@ public class ContractService {
                 .orElseThrow(() -> BaseException.notFound("Contract", id));
 
         if (!contract.getStatus().equals(Contract.ContractStatus.DRAFT)) {
-            throw BaseException.badRequest("Only DRAFT contracts can be activated");
+            throw BaseException.badRequest("Chỉ kích hoạt được hợp đồng đang chờ thu cọc");
         }
         if (contract.getDepositStatus() != Contract.DepositStatus.PAID) {
-            throw BaseException.badRequest("Deposit must be PAID before activation");
+            throw BaseException.badRequest("Cần thu tiền cọc trước khi kích hoạt hợp đồng");
         }
 
         contract.activate();
@@ -286,7 +286,7 @@ public class ContractService {
         Contract contract = contractRepository.findByIdAndTenantId(contractId, tenantId)
                 .orElseThrow(() -> BaseException.notFound("Contract", contractId));
         if (base64Data == null || base64Data.isBlank()) {
-            throw BaseException.badRequest("Vui long chon tep dinh kem");
+            throw BaseException.badRequest("Vui lòng chọn tệp đính kèm");
         }
         String raw = base64Data.startsWith("data:") && base64Data.contains(",")
                 ? base64Data.substring(base64Data.indexOf(',') + 1)
@@ -295,19 +295,19 @@ public class ContractService {
         try {
             bytes = java.util.Base64.getDecoder().decode(raw.trim());
         } catch (IllegalArgumentException ex) {
-            throw BaseException.badRequest("Tep dinh kem khong hop le");
+            throw BaseException.badRequest("Tệp đính kèm không hợp lệ");
         }
         if (bytes.length > 8 * 1024 * 1024) {
-            throw BaseException.badRequest("Tep dinh kem vuot qua 8MB");
+            throw BaseException.badRequest("Tệp đính kèm vượt quá 8MB");
         }
         if (cloudinaryService == null) {
-            throw BaseException.badRequest("Chua cau hinh luu tru tep");
+            throw BaseException.badRequest("Chưa cấu hình lưu trữ tệp");
         }
         String url;
         try {
             url = cloudinaryService.uploadImage(bytes, "contracts/" + contract.getId());
         } catch (Exception ex) {
-            throw BaseException.badRequest("Khong tai duoc tep len, vui long thu lai");
+            throw BaseException.badRequest("Không tải được tệp lên, vui lòng thử lại");
         }
         String name = fileName != null && !fileName.isBlank() ? fileName.trim() : "tai-lieu.jpg";
         ContractAppendix attachment = new ContractAppendix();
@@ -458,7 +458,7 @@ public class ContractService {
         }
         UUID currentUserId = SecurityUtils.getCurrentUserId();
         if (currentUserId == null) {
-            throw BaseException.forbidden("Ban khong co quyen xem hop dong nay");
+            throw BaseException.forbidden("Bạn không có quyền xem hợp đồng này");
         }
         if (currentUserId.equals(contract.getPrimaryResidentUserId())) {
             return;
@@ -466,7 +466,7 @@ public class ContractService {
         boolean member = contractResidentRepository.findByContractId(contract.getId()).stream()
                 .anyMatch(r -> currentUserId.equals(r.getResidentUserId()));
         if (!member) {
-            throw BaseException.forbidden("Ban khong co quyen xem hop dong nay");
+            throw BaseException.forbidden("Bạn không có quyền xem hợp đồng này");
         }
     }
 
@@ -626,7 +626,7 @@ public class ContractService {
         String role = SecurityUtils.getCurrentRole();
         if (role != null && role.equalsIgnoreCase("RESIDENT")
                 && !residentId.equals(SecurityUtils.getCurrentUserId())) {
-            throw BaseException.forbidden("Ban chi duoc xem hop dong cua minh");
+            throw BaseException.forbidden("Bạn chỉ được xem hợp đồng của mình");
         }
         return contractRepository.findByResidentUserId(tenantId, residentId).stream()
                 .map(this::toResult)
@@ -654,7 +654,7 @@ public class ContractService {
                 .orElseThrow(() -> BaseException.notFound("Contract", contractId));
 
         if (contract.getStatus() != Contract.ContractStatus.ACTIVE) {
-            throw BaseException.badRequest("Only ACTIVE contracts can be adjusted");
+            throw BaseException.badRequest("Chỉ điều chỉnh được hợp đồng đang hiệu lực");
         }
 
         ContractAdjustmentType type = parseAdjustmentType(request.type());
@@ -715,17 +715,17 @@ public class ContractService {
                 .orElseThrow(() -> BaseException.notFound("Contract", id));
 
         if (contract.getStatus() == Contract.ContractStatus.CANCELED) {
-            throw BaseException.badRequest("Contract is already canceled");
+            throw BaseException.badRequest("Hợp đồng đã bị hủy trước đó");
         }
         if (contract.getStatus() == Contract.ContractStatus.LIQUIDATED) {
-            throw BaseException.badRequest("Cannot cancel a liquidated contract");
+            throw BaseException.badRequest("Không thể hủy hợp đồng đã thanh lý");
         }
         // BR67.3: Ly do huy la bat buoc.
         if (reason == null || reason.isBlank()) {
-            throw BaseException.badRequest("Vui long nhap ly do huy hop dong");
+            throw BaseException.badRequest("Vui lòng nhập lý do hủy hợp đồng");
         }
         if (contract.getStatus() == Contract.ContractStatus.PENDING_LIQUIDATION) {
-            throw BaseException.badRequest("Hop dong dang cho tat toan, vui long dung chuc nang Tat toan");
+            throw BaseException.badRequest("Hợp đồng đang chờ tất toán, vui lòng dùng chức năng Tất toán");
         }
         // BR67.2 / US67.1: Chan huy khi da phat sinh thanh toan hoac con cong no.
         List<Invoice> invoices = findInvoices(contract.getId());
@@ -735,7 +735,7 @@ public class ContractService {
                         || nz(inv.getPaidAmount()).compareTo(BigDecimal.ZERO) > 0);
         if (hasPaidInvoice) {
             throw BaseException.conflict(
-                    "Hop dong da phat sinh hoa don da thanh toan, vui long dung chuc nang Tat toan thay vi Huy");
+                    "Hợp đồng đã có hóa đơn được thanh toán, vui lòng dùng chức năng Tất toán thay vì Hủy");
         }
         BigDecimal outstanding = invoices.stream()
                 .filter(inv -> inv.getStatus() == Invoice.InvoiceStatus.PENDING
@@ -743,8 +743,8 @@ public class ContractService {
                 .map(ContractService::remainingOf)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         if (outstanding.compareTo(BigDecimal.ZERO) > 0) {
-            throw BaseException.conflict("Hop dong con cong no chua thanh toan (" + formatVnd(outstanding)
-                    + "), khong the huy");
+            throw BaseException.conflict("Hợp đồng còn công nợ chưa thanh toán (" + formatVnd(outstanding)
+                    + "), không thể hủy");
         }
         reason = reason.trim();
 
@@ -790,30 +790,30 @@ public class ContractService {
                 .orElseThrow(() -> BaseException.notFound("Contract", id));
 
         if (contract.getDepositStatus() != Contract.DepositStatus.UNPAID) {
-            throw BaseException.badRequest("Deposit must be UNPAID to collect");
+            throw BaseException.badRequest("Tiền cọc của hợp đồng này đã được thu");
         }
         if (contract.getStatus() == Contract.ContractStatus.CANCELED
                 || contract.getStatus() == Contract.ContractStatus.LIQUIDATED) {
-            throw BaseException.badRequest("Hop dong da ket thuc, khong the thu coc");
+            throw BaseException.badRequest("Hợp đồng đã kết thúc, không thể thu cọc");
         }
         DepositCollectCommand cmd = command != null ? command : DepositCollectCommand.empty();
         BigDecimal amount = cmd.amount() != null ? cmd.amount() : contract.getDepositAmount();
         if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
-            throw BaseException.badRequest("So tien coc phai lon hon 0");
+            throw BaseException.badRequest("Số tiền cọc phải lớn hơn 0");
         }
         if (contract.getDepositAmount() != null && amount.compareTo(contract.getDepositAmount()) != 0) {
-            throw BaseException.badRequest("So tien thu phai bang so tien coc trong hop dong ("
+            throw BaseException.badRequest("Số tiền thu phải bằng số tiền cọc trong hợp đồng ("
                     + formatVnd(contract.getDepositAmount()) + ")");
         }
         LocalDate collectedDate = cmd.collectedDate() != null ? cmd.collectedDate() : LocalDate.now();
         if (collectedDate.isAfter(LocalDate.now())) {
-            throw BaseException.badRequest("Ngay thu khong duoc o tuong lai");
+            throw BaseException.badRequest("Ngày thu không được ở tương lai");
         }
         String method = cmd.paymentMethod() != null && !cmd.paymentMethod().isBlank()
                 ? cmd.paymentMethod().trim().toUpperCase()
                 : "CASH";
         if (!method.equals("CASH") && !method.equals("BANK_TRANSFER")) {
-            throw BaseException.badRequest("paymentMethod: CASH hoac BANK_TRANSFER");
+            throw BaseException.badRequest("Hình thức thu phải là Tiền mặt hoặc Chuyển khoản");
         }
         String depositMetadata = "{\"amount\":" + amount.toPlainString()
                 + ",\"collectedDate\":\"" + collectedDate + "\""
@@ -906,7 +906,7 @@ public class ContractService {
                 .orElseThrow(() -> BaseException.notFound("Contract", id));
 
         if (contract.getDepositStatus() != Contract.DepositStatus.PAID) {
-            throw BaseException.badRequest("Deposit must be PAID to refund");
+            throw BaseException.badRequest("Chỉ hoàn cọc được khi đã thu tiền cọc");
         }
 
         String oldDepositStatus = contract.getDepositStatus().name();
@@ -928,7 +928,7 @@ public class ContractService {
                 .orElseThrow(() -> BaseException.notFound("Contract", id));
 
         if (contract.getDepositStatus() != Contract.DepositStatus.PAID) {
-            throw BaseException.badRequest("Deposit must be PAID to deduct");
+            throw BaseException.badRequest("Chỉ khấu trừ được khi đã thu tiền cọc");
         }
 
         String oldDepositStatus = contract.getDepositStatus().name();
@@ -950,12 +950,12 @@ public class ContractService {
 
     private ContractAdjustmentType parseAdjustmentType(String type) {
         if (type == null || type.isBlank()) {
-            throw BaseException.badRequest("type: required");
+            throw BaseException.badRequest("Vui lòng chọn loại");
         }
         try {
             return ContractAdjustmentType.valueOf(type);
         } catch (IllegalArgumentException ex) {
-            throw BaseException.badRequest("type: invalid value");
+            throw BaseException.badRequest("Loại không hợp lệ");
         }
     }
 
@@ -967,13 +967,13 @@ public class ContractService {
         }
 
         if (command.primaryResidentPhone() == null || command.primaryResidentPhone().isBlank()) {
-            throw BaseException.badRequest("primaryResidentPhone: required");
+            throw BaseException.badRequest("Vui lòng nhập số điện thoại của khách thuê");
         }
         if (command.primaryResidentFullName() == null || command.primaryResidentFullName().isBlank()) {
-            throw BaseException.badRequest("primaryResidentFullName: required");
+            throw BaseException.badRequest("Vui lòng nhập họ tên khách thuê");
         }
         if (command.primaryResidentIdCardNumber() == null || command.primaryResidentIdCardNumber().isBlank()) {
-            throw BaseException.badRequest("primaryResidentIdCardNumber: required");
+            throw BaseException.badRequest("Vui lòng nhập số CCCD của khách thuê");
         }
 
         return residentService.create(new ResidentCreateCommand(
@@ -1025,7 +1025,7 @@ public class ContractService {
         try {
             return Contract.DepositStatus.valueOf(status);
         } catch (IllegalArgumentException ex) {
-            throw BaseException.badRequest("depositStatus: invalid value");
+            throw BaseException.badRequest("Trạng thái cọc không hợp lệ");
         }
     }
 
@@ -1051,7 +1051,7 @@ public class ContractService {
                 Integer quantity = item.quantity();
                 if (service.getChargeType() == ChargeType.PER_QUANTITY) {
                     if (quantity == null || quantity < 1) {
-                        throw BaseException.badRequest("quantity: required for PER_QUANTITY services");
+                        throw BaseException.badRequest("Vui lòng nhập số lượng cho dịch vụ tính theo số lượng");
                     }
                 }
 

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/network/api_exception.dart';
 import '../../../../core/services/meter_reading_service.dart';
 import '../../../../core/utils/media_helper.dart';
 import 'meter_widgets.dart';
@@ -165,6 +166,13 @@ class _MeterSubmitScreenState extends State<MeterSubmitScreen> {
         _ocrMessage = e.toString();
       });
       _newFocus.requestFocus();
+    } on ApiException catch (e) {
+      // Giữ câu của máy chủ: dịch vụ đọc ảnh gián đoạn thì không bảo người dùng chụp lại.
+      if (!mounted || run != _ocrRun) return;
+      setState(() {
+        _ocrState = _OcrState.failed;
+        _ocrMessage = e.message;
+      });
     } catch (_) {
       if (!mounted || run != _ocrRun) return;
       setState(() {

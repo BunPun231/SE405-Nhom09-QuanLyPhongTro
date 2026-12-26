@@ -94,10 +94,10 @@ public class SettlementService {
           .orElseThrow(() -> BaseException.notFound("Contract", command.contractId()));
 
       if (contract.getStatus() == Contract.ContractStatus.DRAFT) {
-          throw BaseException.badRequest("Cannot compute settlement for DRAFT contract");
+          throw BaseException.badRequest("Hợp đồng đang chờ thu cọc nên chưa thể tất toán");
       }
       if (contract.getDepositStatus() == Contract.DepositStatus.UNPAID) {
-          throw BaseException.badRequest("Cannot compute settlement for UNPAID deposit contract");
+          throw BaseException.badRequest("Hợp đồng chưa thu tiền cọc nên chưa thể tất toán");
       }
       requireSettleableStatus(contract);
 
@@ -122,14 +122,14 @@ public class SettlementService {
           .orElseThrow(() -> BaseException.notFound("Contract", command.contractId()));
 
       if (contract.getStatus() == Contract.ContractStatus.DRAFT) {
-          throw BaseException.badRequest("Cannot confirm settlement for DRAFT contract");
+          throw BaseException.badRequest("Hợp đồng đang chờ thu cọc nên chưa thể tất toán");
       }
       if (contract.getDepositStatus() == Contract.DepositStatus.UNPAID) {
-          throw BaseException.badRequest("Cannot confirm settlement for UNPAID deposit contract");
+          throw BaseException.badRequest("Hợp đồng chưa thu tiền cọc nên chưa thể tất toán");
       }
       requireSettleableStatus(contract);
       if (findSettlementInvoice(contract.getId()) != null) {
-          throw BaseException.conflict("Hop dong da duoc tat toan, dang cho thu them hoac dong hop dong");
+          throw BaseException.conflict("Hợp đồng đã được tất toán, đang chờ thu thêm hoặc đóng hợp đồng");
       }
 
       SettlementComputation comp = computeSettlement(contract, command.moveOutDate(), command.finalElectricReading(), command.finalWaterReading(), command.damages());
@@ -269,7 +269,7 @@ public class SettlementService {
             .orElseThrow(() -> BaseException.notFound("Contract", command.contractId()));
 
         if (!contract.isActive()) {
-            throw BaseException.badRequest("Only active contracts can schedule move out");
+            throw BaseException.badRequest("Chỉ hợp đồng đang hiệu lực mới đặt lịch trả phòng được");
         }
 
         contract.setIntendedMoveOutDate(command.moveOutDate());
@@ -301,18 +301,18 @@ public class SettlementService {
         Contract contract = contractRepository.findByIdAndTenantId(contractId, tenantId)
             .orElseThrow(() -> BaseException.notFound("Contract", contractId));
         if (contract.getStatus() != Contract.ContractStatus.PENDING_LIQUIDATION) {
-            throw BaseException.badRequest("Hop dong khong o trang thai cho tat toan");
+            throw BaseException.badRequest("Hợp đồng không ở trạng thái chờ tất toán");
         }
         Invoice settlement = findSettlementInvoice(contractId);
         if (settlement == null) {
-            throw BaseException.badRequest("Hop dong chua co bang tat toan, vui long thuc hien tat toan truoc");
+            throw BaseException.badRequest("Hợp đồng chưa có bảng tất toán, vui lòng thực hiện tất toán trước");
         }
         boolean paid = settlement.getStatus() == Invoice.InvoiceStatus.PAID;
         if (!paid && !closeAsBadDebt) {
-            throw BaseException.badRequest("Hoa don tat toan chua duoc thanh toan");
+            throw BaseException.badRequest("Hóa đơn tất toán chưa được thanh toán");
         }
         if (!paid && (note == null || note.isBlank())) {
-            throw BaseException.badRequest("Vui long nhap ghi chu khi dong hop dong va ghi nhan no xau");
+            throw BaseException.badRequest("Vui lòng nhập ghi chú khi đóng hợp đồng và ghi nhận nợ xấu");
         }
         boolean hasDamage = snapshotRepairFees(settlement.getCalculationSnapshot()).compareTo(BigDecimal.ZERO) > 0;
         liquidateContract(contract, hasDamage, paid ? "CONFIRMED" : "BAD_DEBT: " + note.trim());
@@ -324,7 +324,7 @@ public class SettlementService {
     private void requireSettleableStatus(Contract contract) {
         if (contract.getStatus() == Contract.ContractStatus.CANCELED
                 || contract.getStatus() == Contract.ContractStatus.LIQUIDATED) {
-            throw BaseException.badRequest("Hop dong da ket thuc, khong the tat toan");
+            throw BaseException.badRequest("Hợp đồng đã kết thúc, không thể tất toán");
         }
     }
 
@@ -386,15 +386,15 @@ public class SettlementService {
                 continue;
             }
             if (item.penaltyFee().compareTo(BigDecimal.ZERO) < 0) {
-                throw BaseException.badRequest("Phi hu hong khong duoc am");
+                throw BaseException.badRequest("Phí hư hỏng không được âm");
             }
             if (item.penaltyFee().compareTo(BigDecimal.ZERO) > 0) {
                 if (item.itemName() == null || item.itemName().isBlank()) {
-                    throw BaseException.badRequest("Vui long nhap ten hang muc hu hong");
+                    throw BaseException.badRequest("Vui lòng nhập tên hạng mục hư hỏng");
                 }
                 if (item.imageUrl() == null || item.imageUrl().isBlank()) {
                     throw BaseException.badRequest(
-                        "Hang muc '" + item.itemName() + "' can it nhat 01 anh bang chung de khau tru tien coc");
+                        "Hạng mục '" + item.itemName() + "' cần ít nhất 01 ảnh bằng chứng để khấu trừ tiền cọc");
                 }
             }
         }
@@ -423,7 +423,7 @@ public class SettlementService {
                         uploaded = cloudinaryService.uploadImage(bytes, "settlements/" + contractId);
                     }
                 } catch (IllegalArgumentException ex) {
-                    throw BaseException.badRequest("Anh bang chung cua '" + item.itemName() + "' khong hop le");
+                    throw BaseException.badRequest("Ảnh bằng chứng của '" + item.itemName() + "' không hợp lệ");
                 } catch (Exception ex) {
                     log.warn("Upload settlement evidence failed for contract {}: {}", contractId, ex.getMessage());
                 }
@@ -500,7 +500,7 @@ public class SettlementService {
             List<DamageItemInput> damages) {
         java.time.LocalDate moveOutDate = requestedMoveOutDate != null ? requestedMoveOutDate : contract.getIntendedMoveOutDate();
         if (moveOutDate == null) {
-            throw BaseException.badRequest("Move out date must be provided or scheduled");
+            throw BaseException.badRequest("Vui lòng nhập ngày trả phòng");
         }
         validateDamages(damages);
 
