@@ -1,0 +1,175 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+
+import 'offline_store.dart';
+
+/// Bản lưu đọc ra từ máy: dữ liệu đã giải mã và lúc lưu.
+class CachedResponse {
+  final dynamic data;
+  final DateTime savedAt;
+  const CachedResponse(this.data, this.savedAt);
+}
+
+/// Lưu câu trả lời GET thành công để xem lại khi mất mạng ("xem offline").
+///
+/// - Khóa gồm người dùng + khu (tenant) + đường dẫn + tham số đã sắp xếp, nên mỗi
+///   tài khoản chỉ thấy bản lưu của mình.
+/// - Trước khi lưu, bỏ số CCCD, ảnh CCCD và mọi ảnh/tệp nhúng (data:..., chuỗi base64 dài).
+/// - Không lưu thông tin chuyển khoản VietQR, dữ liệu khuôn mặt và các API đăng nhập.
+/// - Mọi lỗi của bộ nhớ offline đều bị nuốt: không bao giờ làm hỏng một lần gọi API có mạng.
+/// - Trên web không dùng (sqflite không chạy trên web).
+class OfflineCache {
+  OfflineCache._();
+
+  static const maxEntries = 600;
+
+  static OfflineStore? _store;
+  static Map<String, DateTime> _index = {};
+  static Future<void>? _opening;
+
+  /// Đã mở được nơi lưu (trên điện thoại) hay chưa.
+  static bool get isReady => _store != null;
+
+  /// Mở SQLite trên máy. Gọi nhiều lần vẫn chỉ mở một lần; lỗi thì chạy như không có offline.
+  static Future<void> init() {
+    if (kIsWeb || _store != null) return Future.value();
+    return _opening ??= () async {
+      try {
+        await useStore(await SqliteOfflineStore.open());
+      } catch (e) {
+        debugPrint('[OFFLINE] Không mở được bộ nhớ offline: $e');
+      } finally {
+        _opening = null;
+      }
+    }();
+  }
+
+  /// Dùng một nơi lưu cụ thể (kiểm thử dùng [MemoryOfflineStore]).
+  static Future<void> useStore(OfflineStore? store) async {
+    _store = store;
+    _index = {};
+    if (store == null) return;
+    try {
+      await store.prune(maxEntries);
+      _index = await store.index();
+    } catch (e) {
+      debugPrint('[OFFLINE] Không đọc được danh sách bản lưu: $e');
+    }
+  }
+
+  // ─── Khóa và những gì không được lưu ───
+
+  static final _neverCache = <RegExp>[
+    RegExp(r'/payment-info'), // thông tin chuyển khoản VietQR
+    RegExp(r'^/api/faces'), // dữ liệu khuôn mặt
+    RegExp(r'^/api(/v1)?/auth'), // đăng nhập, làm mới phiên
+  ];
+
+  /// Khóa lưu của một lần GET, hoặc null nếu không được lưu (chưa đăng nhập, API cấm lưu, web).
+  static String? keyFor(Uri uri, {required String? userId, required String? tenantId}) {
+    if (kIsWeb || userId == null || userId.isEmpty) return null;
+    if (_neverCache.any((r) => r.hasMatch(uri.path))) return null;
+    final params = uri.queryParametersAll.entries.toList()..sort((a, b) => a.key.compareTo(b.key));
+    final query = [
+      for (final e in params)
+        for (final v in e.value) '${e.key}=$v',
+    ].join('&');
+    return '$userId|${tenantId ?? '-'}|${uri.path}?$query';
+  }
+
+  /// Đã có bản lưu cho khóa này chưa (tra trong bộ nhớ, không chạm đĩa).
+  static bool has(String key) => _store != null && _index.containsKey(key);
+
+  // ─── Đọc / ghi ───
+
+  static Future<CachedResponse?> read(String key) async {
+    final store = _store;
+    if (store == null) return null;
+    try {
+      final entry = await store.read(key);
+      if (entry == null) return null;
+      return CachedResponse(jsonDecode(entry.body), entry.savedAt);
+    } catch (e) {
+      debugPrint('[OFFLINE] Không đọc được bản lưu: $e');
+      return null;
+    }
+  }
+
+  static Future<void> write(String key, dynamic data) async {
+    final store = _store;
+    if (store == null) return;
+    try {
+      final now = DateTime.now();
+      await store.write(key, jsonEncode(sanitize(data)), now);
+      _index[key] = now;
+    } catch (e) {
+      debugPrint('[OFFLINE] Không lưu được bản offline: $e');
+    }
+  }
+
+  /// Xóa toàn bộ bản lưu (khi đăng xuất).
+  static Future<void> clear() async {
+    _index = {};
+    try {
+      await _store?.clear();
+    } catch (e) {
+      debugPrint('[OFFLINE] Không xóa được bản lưu: $e');
+    }
+  }
+
+  // ─── Lọc dữ liệu nhạy cảm và dữ liệu nặng ───
+
+  static const _droppedKeys = {
+    'idCardNumber',
+    'idCardFrontUrl',
+    'idCardBackUrl',
+    'base64Image',
+    'imageBase64',
+    'embedding',
+    'embeddings',
+    'password',
+    'accessToken',
+    'refreshToken',
+  };
+
+  static final _base64Like = RegExp(r'^[A-Za-z0-9+/=\r\n_-]+$');
+
+  /// Bản sao của [data] không còn số/ảnh CCCD và ảnh nhúng. Giữ nguyên cấu trúc để
+  /// các hàm fromJson vẫn đọc được (trường bị bỏ thành null).
+  static dynamic sanitize(dynamic data) {
+    if (data is Map) {
+      return {
+        for (final e in data.entries)
+          e.key.toString(): _droppedKeys.contains(e.key) ? null : sanitize(e.value),
+      };
+    }
+    if (data is List) return [for (final v in data) sanitize(v)];
+    if (data is String && _isEmbeddedFile(data)) return null;
+    return data;
+  }
+
+  static bool _isEmbeddedFile(String s) {
+    if (s.startsWith('data:')) return true;
+    return s.length > 1000 && _base64Like.hasMatch(s);
+  }
+}
+
+/// Trạng thái "đang xem bản lưu offline" cho banner.
+///
+/// [savedAt] = null khi dữ liệu trên màn hình đến từ máy chủ; khác null khi ít nhất
+/// một màn hình đang hiện bản lưu, giữ thời điểm lưu cũ nhất trong số đó.
+class OfflineStatus {
+  OfflineStatus._();
+
+  static final savedAt = ValueNotifier<DateTime?>(null);
+
+  static void showingCache(DateTime time) {
+    final current = savedAt.value;
+    if (current == null || time.isBefore(current)) savedAt.value = time;
+  }
+
+  static void backOnline() {
+    if (savedAt.value != null) savedAt.value = null;
+  }
+}

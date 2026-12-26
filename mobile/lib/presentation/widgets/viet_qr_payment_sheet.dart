@@ -204,7 +204,7 @@ class _VietQrPaymentSheetState extends State<VietQrPaymentSheet> {
     _pollingTimer = Timer.periodic(const Duration(seconds: 4), (_) async {
       if (!mounted || _isPaid) return;
       try {
-        final inv = await InvoiceService.get(widget.invoiceId);
+        final inv = await InvoiceService.get(widget.invoiceId, fresh: true);
         if (!mounted) return;
         if (inv.status == 'PAID') {
           _pollingTimer?.cancel();
@@ -246,7 +246,7 @@ class _VietQrPaymentSheetState extends State<VietQrPaymentSheet> {
   Future<void> _checkPaymentManual() async {
     setState(() => _isChecking = true);
     try {
-      final inv = await InvoiceService.get(widget.invoiceId);
+      final inv = await InvoiceService.get(widget.invoiceId, fresh: true);
       if (inv.status == 'PAID') {
         _pollingTimer?.cancel();
         setState(() {
