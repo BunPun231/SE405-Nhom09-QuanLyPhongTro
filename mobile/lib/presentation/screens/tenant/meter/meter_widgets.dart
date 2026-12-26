@@ -1,8 +1,11 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/meter_reading_service.dart';
 import '../../../../core/utils/error_text.dart';
+import '../../../widgets/proof_image.dart' show decodeDataImage;
 
 /// Màu chữ trạng thái cỡ nhỏ: đậm hơn token để đủ tương phản trên nền nhạt.
 class MeterTone {
@@ -179,13 +182,33 @@ class MeterNumbersRow extends StatelessWidget {
 }
 
 /// Ảnh đồng hồ thu nhỏ; chạm để phóng to (BR72.5).
-class MeterImageThumb extends StatelessWidget {
+class MeterImageThumb extends StatefulWidget {
   final String? url;
   final double size;
   const MeterImageThumb({super.key, required this.url, this.size = 64});
 
   @override
+  State<MeterImageThumb> createState() => _MeterImageThumbState();
+}
+
+class _MeterImageThumbState extends State<MeterImageThumb> {
+  // Giữ kết quả giải mã để không giải mã lại chuỗi base64 mỗi lần vẽ lại.
+  late Uint8List? _bytes = decodeDataImage(widget.url);
+
+  @override
+  void didUpdateWidget(MeterImageThumb old) {
+    super.didUpdateWidget(old);
+    if (old.url != widget.url) _bytes = decodeDataImage(widget.url);
+  }
+
+  static Widget _broken(BuildContext context, Object error, StackTrace? stack) =>
+      const Icon(Icons.broken_image_outlined, color: AppColors.textSecondaryLight);
+
+  @override
   Widget build(BuildContext context) {
+    final url = widget.url;
+    final size = widget.size;
+    final bytes = _bytes;
     if (url == null) {
       return Container(
         width: size,
@@ -205,22 +228,25 @@ class MeterImageThumb extends StatelessWidget {
       borderRadius: BorderRadius.circular(12),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: () => showMeterImage(context, url!),
+        onTap: () => showMeterImage(context, url),
         child: Tooltip(
           message: 'Xem ảnh đồng hồ',
           child: SizedBox(
             width: size,
             height: size,
-            child: Image.network(
-              url!,
-              fit: BoxFit.cover,
-              cacheWidth: (size * 3).round(),
-              errorBuilder: (_, __, ___) =>
-                  const Icon(Icons.broken_image_outlined, color: AppColors.textSecondaryLight),
-              loadingBuilder: (c, child, p) => p == null
-                  ? child
-                  : const Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))),
-            ),
+            child: bytes != null
+                ? Image.memory(bytes, fit: BoxFit.cover, cacheWidth: (size * 3).round(), errorBuilder: _broken)
+                : Image.network(
+                    url,
+                    fit: BoxFit.cover,
+                    cacheWidth: (size * 3).round(),
+                    errorBuilder: _broken,
+                    loadingBuilder: (c, child, p) => p == null
+                        ? child
+                        : const Center(
+                            child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                          ),
+                  ),
           ),
         ),
       ),
@@ -230,6 +256,11 @@ class MeterImageThumb extends StatelessWidget {
 
 /// Hộp thoại xem ảnh đồng hồ phóng to (có thể kéo/zoom).
 Future<void> showMeterImage(BuildContext context, String url, {String title = 'Ảnh đồng hồ'}) {
+  final bytes = decodeDataImage(url);
+  Widget broken(BuildContext context, Object error, StackTrace? stack) => const Padding(
+        padding: EdgeInsets.all(32),
+        child: Text('Không tải được ảnh', style: TextStyle(color: AppColors.textSecondaryLight)),
+      );
   return showDialog<void>(
     context: context,
     builder: (ctx) => Dialog(
@@ -257,14 +288,9 @@ Future<void> showMeterImage(BuildContext context, String url, {String title = '�
           Flexible(
             child: InteractiveViewer(
               maxScale: 5,
-              child: Image.network(
-                url,
-                fit: BoxFit.contain,
-                errorBuilder: (_, __, ___) => const Padding(
-                  padding: EdgeInsets.all(32),
-                  child: Text('Không tải được ảnh', style: TextStyle(color: AppColors.textSecondaryLight)),
-                ),
-              ),
+              child: bytes != null
+                  ? Image.memory(bytes, fit: BoxFit.contain, errorBuilder: broken)
+                  : Image.network(url, fit: BoxFit.contain, errorBuilder: broken),
             ),
           ),
           const SizedBox(height: 12),

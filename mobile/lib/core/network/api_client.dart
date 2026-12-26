@@ -25,6 +25,7 @@ class ApiClient {
   }
 
   static const String _tenantHeader = 'X-Tenant-Id';
+  static const String _offlineOwnerKey = 'offline_cache_owner';
   static const Duration _timeout = Duration(seconds: 30);
 
   /// Đã có bản lưu offline thì chỉ chờ chừng này rồi hiện bản lưu (mạng yếu).
@@ -34,6 +35,11 @@ class ApiClient {
   static String? _accessToken;
   static String? _tenantId;
   static String? _userId;
+  static int _session = 0;
+
+  /// Tăng mỗi khi phiên kết thúc hoặc máy đổi tài khoản, để việc đang chạy dở
+  /// (tải sẵn, request chậm) biết mình thuộc phiên cũ.
+  static int get session => _session;
 
   static Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
@@ -64,9 +70,26 @@ class ApiClient {
     } else {
       await prefs.remove('user_id');
     }
+    // Máy chuyển sang tài khoản khác: bỏ bản lưu của người trước.
+    final owner = ApiClient.userId;
+    final previousOwner = prefs.getString(_offlineOwnerKey);
+    if (owner != null && owner.isNotEmpty && previousOwner != owner) {
+      _session++;
+      await OfflineCache.clear();
+      await prefs.setString(_offlineOwnerKey, owner);
+    }
   }
 
+  /// Người dùng tự đăng xuất: xóa phiên và toàn bộ bản lưu offline trên máy.
   static Future<void> logout() async {
+    await _clearSession();
+    // Bản lưu offline có dữ liệu khách thuê, hóa đơn: không để lại cho người dùng sau.
+    await OfflineCache.clear();
+    OfflineStatus.backOnline();
+  }
+
+  static Future<void> _clearSession() async {
+    _session++;
     _accessToken = null;
     _tenantId = null;
     _userId = null;
@@ -76,9 +99,6 @@ class ApiClient {
     await prefs.remove('user_id');
     await prefs.remove('user_role');
     await prefs.remove('user_fullname');
-    // Bản lưu offline có dữ liệu khách thuê, hóa đơn: không để lại cho người dùng sau.
-    await OfflineCache.clear();
-    OfflineStatus.backOnline();
   }
 
   static String? get accessToken => _accessToken;
@@ -132,7 +152,10 @@ class ApiClient {
       // không báo nhầm "hết phiên". Chưa đăng nhập thì cũng không có phiên để xóa.
       final hadSession = _accessToken != null && _accessToken!.isNotEmpty;
       if (err.code == 'INVALID_CREDENTIALS' || !hadSession) throw err;
-      logout();
+      // Hết phiên: giữ bản lưu offline (khóa đã theo người dùng) để đăng nhập lại vẫn xem được.
+      _clearSession();
+      // Về trang đăng nhập thì không còn màn nào hiện bản lưu: tắt banner.
+      if (OfflineQuiet.current == null) OfflineStatus.backOnline();
       throw ApiException(ApiMessages.sessionExpired, statusCode: 401, code: err.code);
     }
 
@@ -209,18 +232,22 @@ class ApiClient {
     }
     final key = offlineCache ? OfflineCache.keyFor(uri, userId: userId, tenantId: _tenantId) : null;
     final hasCopy = key != null && OfflineCache.has(key);
+    final quiet = OfflineQuiet.current;
+    final startedAt = DateTime.now();
+    final session = _session;
     final request = http.get(uri, headers: _buildHeaders(headers));
 
     final http.Response response;
     try {
       response = await _send(() => request, timeout: hasCopy ? offlineFallbackTimeout : _timeout);
     } on ApiException catch (e) {
+      if (e.isNetworkError) quiet?.wentOffline = true;
       if (!e.isNetworkError || key == null) rethrow;
       if (hasCopy) {
         // Mạng chậm: request có thể xong sau đó, khi ấy cập nhật bản lưu cho lần sau.
-        // Đã đăng xuất trong lúc chờ thì bỏ, không ghi lại dữ liệu của người trước.
+        // Đã đăng xuất hoặc đổi tài khoản trong lúc chờ thì bỏ, không ghi lại dữ liệu của người trước.
         request.then((r) {
-          if (_accessToken == null || r.statusCode < 200 || r.statusCode >= 300) return;
+          if (_session != session || _accessToken == null || r.statusCode < 200 || r.statusCode >= 300) return;
           OfflineCache.write(key, _processResponse(r));
         }, onError: (_) {}).ignore();
       }
@@ -228,13 +255,13 @@ class ApiClient {
       if (copy == null) {
         throw const ApiException(ApiMessages.noOfflineData, isNetworkError: true);
       }
-      OfflineStatus.showingCache(copy.savedAt);
+      if (quiet == null) OfflineStatus.showingCache(copy.savedAt);
       return copy.data;
     }
 
     final data = _processResponse(response);
-    OfflineStatus.backOnline();
-    if (key != null && _accessToken != null) await OfflineCache.write(key, data);
+    if (quiet == null) OfflineStatus.backOnline(requestStartedAt: startedAt);
+    if (key != null && _session == session && _accessToken != null) await OfflineCache.write(key, data);
     return data;
   }
 
