@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/network/api_client.dart';
+import '../../../../core/services/face_recognition_service.dart';
 import '../../../../core/services/resident_service.dart';
 import '../../tenant/face_register_screen.dart';
 import 'tenant_form_screen.dart';
@@ -70,6 +72,57 @@ class _TenantDetailScreenState extends State<TenantDetailScreen> {
       behavior: SnackBarBehavior.floating,
     ));
     _load();
+  }
+
+  /// Xóa dữ liệu khuôn mặt mở cổng của khách (trên máy chủ và trên máy này).
+  Future<void> _deleteFace(String userId, String name) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text('Xóa dữ liệu khuôn mặt?'),
+        content: Text(
+          'Xóa toàn bộ dữ liệu khuôn mặt của "$name".\n\n'
+          'Khách sẽ không mở cổng bằng khuôn mặt được cho tới khi đăng ký lại.',
+          style: const TextStyle(fontSize: 14, height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            style: TextButton.styleFrom(minimumSize: const Size(64, 48)),
+            child: const Text('Không'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFB91C1C),
+              foregroundColor: Colors.white,
+              minimumSize: const Size(64, 48),
+            ),
+            child: const Text('Xóa'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true || !mounted) return;
+    try {
+      // Gọi máy chủ trước để báo lỗi nếu chưa xóa được (deleteFace bỏ qua lỗi máy chủ).
+      await ApiClient.deleteFaceVector(userId);
+      await FaceRecognitionService.deleteFace(userId);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Đã xóa dữ liệu khuôn mặt của "$name"'),
+        backgroundColor: const Color(0xFF047857),
+        behavior: SnackBarBehavior.floating,
+      ));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(tenantErrorText(e)),
+        backgroundColor: AppColors.danger,
+        behavior: SnackBarBehavior.floating,
+      ));
+    }
   }
 
   Future<void> _deactivate() async {
@@ -333,6 +386,16 @@ class _TenantDetailScreenState extends State<TenantDetailScreen> {
               style: OutlinedButton.styleFrom(
                 minimumSize: const Size.fromHeight(52),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              ),
+            ),
+            const SizedBox(height: 6),
+            TextButton.icon(
+              onPressed: () => _deleteFace(p.userId, p.fullName),
+              icon: const Icon(Icons.no_accounts_rounded),
+              label: const Text('Xóa dữ liệu khuôn mặt'),
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.danger,
+                minimumSize: const Size.fromHeight(48),
               ),
             ),
             const SizedBox(height: 20),

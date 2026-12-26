@@ -448,28 +448,6 @@ public class ContractService {
         return remaining.max(BigDecimal.ZERO);
     }
 
-    /**
-     * BR65.1 / BR90: Khach thue chi duoc xem hop dong ma minh dung ten hoac o cung.
-     */
-    private void assertCanView(Contract contract) {
-        String role = SecurityUtils.getCurrentRole();
-        if (role == null || !role.equalsIgnoreCase("RESIDENT")) {
-            return;
-        }
-        UUID currentUserId = SecurityUtils.getCurrentUserId();
-        if (currentUserId == null) {
-            throw BaseException.forbidden("Bạn không có quyền xem hợp đồng này");
-        }
-        if (currentUserId.equals(contract.getPrimaryResidentUserId())) {
-            return;
-        }
-        boolean member = contractResidentRepository.findByContractId(contract.getId()).stream()
-                .anyMatch(r -> currentUserId.equals(r.getResidentUserId()));
-        if (!member) {
-            throw BaseException.forbidden("Bạn không có quyền xem hợp đồng này");
-        }
-    }
-
     // ========================
     // Appendix queries (separate endpoints)
     // ========================
@@ -493,9 +471,9 @@ public class ContractService {
 
         // Verify the parent contract belongs to the current tenant
         UUID tenantId = requireTenantId();
-        Contract parent = contractRepository.findByIdAndTenantId(appendix.getContractId(), tenantId)
+        Contract contract = contractRepository.findByIdAndTenantId(appendix.getContractId(), tenantId)
                 .orElseThrow(() -> BaseException.notFound("Contract", appendix.getContractId()));
-        assertCanView(parent);
+        assertCanView(contract);
 
         return toAppendixResult(appendix);
     }
@@ -623,9 +601,7 @@ public class ContractService {
     public List<ContractResult> listByResident(String residentUserId) {
         UUID tenantId = requireTenantId();
         UUID residentId = UUID.fromString(residentUserId);
-        String role = SecurityUtils.getCurrentRole();
-        if (role != null && role.equalsIgnoreCase("RESIDENT")
-                && !residentId.equals(SecurityUtils.getCurrentUserId())) {
+        if (isCurrentUserResident() && !residentId.equals(SecurityUtils.getCurrentUserId())) {
             throw BaseException.forbidden("Bạn chỉ được xem hợp đồng của mình");
         }
         return contractRepository.findByResidentUserId(tenantId, residentId).stream()
@@ -948,6 +924,32 @@ public class ContractService {
         return SecurityUtils.requireTenantId();
     }
 
+    private boolean isCurrentUserResident() {
+        return "RESIDENT".equalsIgnoreCase(SecurityUtils.getCurrentRole());
+    }
+
+    /**
+     * Khách thuê chỉ được xem hợp đồng mình đứng tên hoặc ở cùng.
+     * Không lọc isActive để khớp với danh sách trả về từ listByResident.
+     */
+    private void assertCanView(Contract contract) {
+        if (!isCurrentUserResident()) {
+            return;
+        }
+        UUID currentUserId = SecurityUtils.getCurrentUserId();
+        if (currentUserId == null) {
+            throw BaseException.forbidden("Bạn không có quyền xem hợp đồng này");
+        }
+        if (currentUserId.equals(contract.getPrimaryResidentUserId())) {
+            return;
+        }
+        boolean isMember = contractResidentRepository.findByContractId(contract.getId()).stream()
+                .anyMatch(r -> currentUserId.equals(r.getResidentUserId()));
+        if (!isMember) {
+            throw BaseException.forbidden("Bạn không có quyền xem hợp đồng này");
+        }
+    }
+
     private ContractAdjustmentType parseAdjustmentType(String type) {
         if (type == null || type.isBlank()) {
             throw BaseException.badRequest("Vui lòng chọn loại");
@@ -1083,38 +1085,59 @@ public class ContractService {
     }
 
     private void syncServiceUsages(Long roomId, List<ContractServiceItem> serviceItems) {
-        if (serviceItems == null || serviceItems.isEmpty()) {
-            return;
+        if (serviceItems == null) {
+            serviceItems = List.of();
+        }
+
+        List<ServiceUsage> existingUsages = serviceUsageRepository.findBillableByRoomId(roomId);
+        java.util.Set<Long> contractServiceIds = serviceItems.stream()
+                .map(ContractServiceItem::getServiceId)
+                .collect(java.util.stream.Collectors.toSet());
+
+        for (ServiceUsage usage : existingUsages) {
+            if (!contractServiceIds.contains(usage.getServiceId())) {
+                usage.setStatus(ServiceUsageStatus.CANCELLED);
+                usage.setUpdatedAt(OffsetDateTime.now());
+                serviceUsageRepository.save(usage);
+            }
         }
 
         for (ContractServiceItem item : serviceItems) {
-            if (serviceUsageRepository.findActiveByRoomIdAndServiceId(roomId, item.getServiceId()).isPresent()) {
-                continue;
-            }
+            java.util.Optional<ServiceUsage> existingOpt = serviceUsageRepository
+                    .findActiveByRoomIdAndServiceId(roomId, item.getServiceId());
 
-            ServiceUsage usage = new ServiceUsage();
-            usage.setRoomId(roomId);
-            usage.setServiceId(item.getServiceId());
-            usage.setRegisteredQuantity(item.getQuantity() != null ? item.getQuantity() : 1);
-            usage.setStatus(ServiceUsageStatus.ACTIVE);
-            usage.setRegisteredAt(OffsetDateTime.now());
-            usage.setUpdatedAt(OffsetDateTime.now());
-            ServiceUsage savedUsage = serviceUsageRepository.save(usage);
-            
-            if (item.getStartIndex() != null) {
-                MeterReading reading = new MeterReading();
-                reading.setTenantId(SecurityUtils.requireTenantId());
-                reading.setRoomId(roomId);
-                reading.setServiceUsageId(savedUsage.getId());
-                reading.setBillingMonth(LocalDate.now().withDayOfMonth(1));
-                reading.setOldReading(item.getStartIndex());
-                reading.setNewReading(item.getStartIndex());
-                reading.setConsumption(BigDecimal.ZERO);
-                reading.setStatus(MeterReading.MeterReadingStatus.APPROVED);
-                reading.setApprovedBy(SecurityUtils.getCurrentUserId());
-                reading.setCreatedAt(OffsetDateTime.now());
-                reading.setUpdatedAt(OffsetDateTime.now());
-                meterReadingRepository.save(reading);
+            if (existingOpt.isPresent()) {
+                ServiceUsage existing = existingOpt.get();
+                if (item.getQuantity() != null && !item.getQuantity().equals(existing.getRegisteredQuantity())) {
+                    existing.setRegisteredQuantity(item.getQuantity());
+                    existing.setUpdatedAt(OffsetDateTime.now());
+                    serviceUsageRepository.save(existing);
+                }
+            } else {
+                ServiceUsage usage = new ServiceUsage();
+                usage.setRoomId(roomId);
+                usage.setServiceId(item.getServiceId());
+                usage.setRegisteredQuantity(item.getQuantity() != null ? item.getQuantity() : 1);
+                usage.setStatus(ServiceUsageStatus.ACTIVE);
+                usage.setRegisteredAt(OffsetDateTime.now());
+                usage.setUpdatedAt(OffsetDateTime.now());
+                ServiceUsage savedUsage = serviceUsageRepository.save(usage);
+
+                if (item.getStartIndex() != null) {
+                    MeterReading reading = new MeterReading();
+                    reading.setTenantId(SecurityUtils.requireTenantId());
+                    reading.setRoomId(roomId);
+                    reading.setServiceUsageId(savedUsage.getId());
+                    reading.setBillingMonth(LocalDate.now().withDayOfMonth(1));
+                    reading.setOldReading(item.getStartIndex());
+                    reading.setNewReading(item.getStartIndex());
+                    reading.setConsumption(BigDecimal.ZERO);
+                    reading.setStatus(MeterReading.MeterReadingStatus.APPROVED);
+                    reading.setApprovedBy(SecurityUtils.getCurrentUserId());
+                    reading.setCreatedAt(OffsetDateTime.now());
+                    reading.setUpdatedAt(OffsetDateTime.now());
+                    meterReadingRepository.save(reading);
+                }
             }
         }
     }

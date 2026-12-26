@@ -50,7 +50,7 @@ Muốn xem UI cũ thì `git switch main` rồi chạy lại lệnh `flutter run`
 
 ## Thay đổi backend đáng chú ý
 
-- Migration mới: `V33__resident_profile_extra_fields.sql`, `V34__meter_reading_reject_reason.sql`.
+- Migration mới: `V37__resident_profile_extra_fields.sql`, `V38__meter_reading_reject_reason.sql` (đổi số từ V33/V34 khi gộp `main`, vì `main` đã dùng V33–V36).
 - API hủy hợp đồng chặt hơn trước: bắt buộc có lý do, chặn khi còn nợ hoặc đã có hóa đơn được thanh toán. Script `frontend/scripts/clean.js` có thể không hủy được hợp đồng seed đã có hóa đơn.
 - `GET /api/v1/payments/transactions`: sửa lỗi khách thuê xem được giao dịch của khách khác trong cùng khu.
 - `POST /api/v1/invoices/generate` có thêm chế độ chạy đồng bộ để trả kết quả cho app.

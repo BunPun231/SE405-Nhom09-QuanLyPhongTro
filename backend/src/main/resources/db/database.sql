@@ -174,9 +174,14 @@ CREATE TABLE rooms (
     description            TEXT,
     version                BIGINT NOT NULL DEFAULT 0,
     created_at             TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at             TIMESTAMP,
-    CONSTRAINT rooms_motel_room_unique UNIQUE (motel_id, room_number)
+    updated_at             TIMESTAMP
 );
+
+-- Partial unique index: only enforce uniqueness among non-deleted rooms,
+-- allowing soft-deleted rooms' numbers to be reused.
+CREATE UNIQUE INDEX idx_rooms_motel_room_active
+    ON rooms(motel_id, room_number)
+    WHERE is_deleted = false;
 
 -- ------------------------------------------------------------------
 -- 11. services

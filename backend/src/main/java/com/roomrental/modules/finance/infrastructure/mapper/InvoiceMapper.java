@@ -9,7 +9,13 @@ import org.mapstruct.MappingConstants;
 @Mapper(componentModel = MappingConstants.ComponentModel.SPRING)
 public interface InvoiceMapper {
     @Mapping(target = "details", ignore = true)
+    @Mapping(source = "totalAmount", target = "totalAmount")
+    @Mapping(source = "paidAmount", target = "paidAmount")
+    @Mapping(source = "balanceDeduction", target = "balanceDeduction")
     Invoice toDomain(InvoiceEntity entity);
-    
+
+    @Mapping(source = "totalAmount", target = "totalAmount")
+    @Mapping(source = "paidAmount", target = "paidAmount")
+    @Mapping(source = "balanceDeduction", target = "balanceDeduction")
     InvoiceEntity toEntity(Invoice domain);
 }

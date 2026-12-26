@@ -131,9 +131,8 @@ class _ContractCreateWizardState extends State<ContractCreateWizard> {
     setState(() {
       _room = room;
       _rent.text = room.basePrice.toStringAsFixed(0);
-      final percent = _motel?.depositPercent;
-      final deposit = percent != null && percent > 0 ? room.basePrice * percent / 100 : room.basePrice;
-      _deposit.text = deposit.toStringAsFixed(0);
+      // Giống web: cọc = giá thuê × % cọc của khu trọ (chưa đặt % thì tính 100%).
+      _deposit.text = ContractService.defaultDeposit(room.basePrice, _motel?.depositPercent).toStringAsFixed(0);
     });
   }
 

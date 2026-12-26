@@ -404,9 +404,7 @@ public class InvoiceService {
             return query.apply(pageable).map(this::toResult);
         }
         List<Invoice> all = query.apply(Pageable.unpaged()).getContent().stream()
-                .filter(i -> month == null || (i.getBillingMonth() != null
-                        && i.getBillingMonth().getYear() == month.getYear()
-                        && i.getBillingMonth().getMonthValue() == month.getMonthValue()))
+                .filter(i -> month == null || month.equals(periodOf(i)))
                 .filter(i -> roomId == null || roomId.equals(i.getRoomId()))
                 .sorted(Comparator.comparing(Invoice::getBillingMonth, Comparator.nullsLast(Comparator.reverseOrder()))
                         .thenComparing(Invoice::getId, Comparator.nullsLast(Comparator.reverseOrder())))
@@ -418,6 +416,18 @@ public class InvoiceService {
         int to = Math.min(from + pageable.getPageSize(), all.size());
         List<InvoiceResult> content = all.subList(from, to).stream().map(this::toResult).toList();
         return new PageImpl<>(content, pageable, all.size());
+    }
+
+    /** Kỳ của hóa đơn (ngày đầu tháng). Hóa đơn tất toán không có kỳ thì lấy tháng lập. */
+    private static LocalDate periodOf(Invoice invoice) {
+        if (invoice.getBillingMonth() != null) {
+            return invoice.getBillingMonth().withDayOfMonth(1);
+        }
+        if (invoice.getInvoiceType() == Invoice.InvoiceType.SETTLEMENT && invoice.getCreatedAt() != null) {
+            return invoice.getCreatedAt().atZoneSameInstant(java.time.ZoneId.systemDefault())
+                    .toLocalDate().withDayOfMonth(1);
+        }
+        return null;
     }
 
     private static Pageable withDefaultSort(Pageable pageable) {
