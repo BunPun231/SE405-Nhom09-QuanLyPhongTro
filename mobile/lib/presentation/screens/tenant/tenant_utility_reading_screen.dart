@@ -1,10 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../../core/constants/app_colors.dart';
+import '../../../core/offline/offline_writes.dart';
+import '../../../core/offline/outbox.dart';
 import '../../../core/services/contract_service.dart';
 import '../../../core/services/meter_reading_service.dart';
 import '../../../core/services/motel_service.dart';
 import '../../../core/services/service_service.dart';
+import '../../widgets/outbox_list.dart';
 import 'meter/meter_history_view.dart';
 import 'meter/meter_submit_screen.dart';
 import 'meter/meter_widgets.dart';
@@ -28,12 +33,20 @@ class _TenantUtilityReadingScreenState extends State<TenantUtilityReadingScreen>
   bool _loading = true;
   String? _error;
   late String _monthKey;
+  StreamSubscription<OutboxItem>? _sentSub;
 
   @override
   void initState() {
     super.initState();
     _monthKey = MeterRules.monthKeyOf(DateTime.now());
     _load();
+    _sentSub = Outbox.sent.where((i) => i.kind == OfflineWrites.meterKind).listen((_) => _reloadReadings());
+  }
+
+  @override
+  void dispose() {
+    _sentSub?.cancel();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -237,11 +250,35 @@ class _TenantUtilityReadingScreenState extends State<TenantUtilityReadingScreen>
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
         children: [
+          const OutboxList(kind: OfflineWrites.meterKind),
           MeterNotice.info('Chụp ảnh mặt đồng hồ, hệ thống sẽ đọc số giúp bạn. Bạn luôn kiểm tra và sửa được trước khi gửi.'),
           const SizedBox(height: 12),
           ..._services.map((s) => _buildServiceCard(s, _currentFor(s.id))),
         ],
       ),
+    );
+  }
+
+  /// Số của phòng + dịch vụ + kỳ đang xem còn nằm trên máy.
+  Widget _buildQueuedNotice(ServiceResult svc) {
+    final key = OfflineWrites.meterKey(_roomId!, svc.id, '$_monthKey-01');
+    return ValueListenableBuilder<List<OutboxItem>>(
+      valueListenable: Outbox.items,
+      builder: (context, items, _) {
+        final queued = items.where((i) => i.dedupeKey == key);
+        if (queued.isEmpty) return const SizedBox.shrink();
+        final item = queued.last;
+        final value = [
+          MeterRules.formatReading((item.payload['newReading'] as num).toDouble()),
+          if (svc.unit != null && svc.unit!.isNotEmpty) svc.unit!,
+        ].join(' ');
+        return Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: item.failed
+              ? MeterNotice.danger('Chưa gửi được: ${item.error}')
+              : MeterNotice.warning('Đã lưu trên máy ($value), chờ gửi.'),
+        );
+      },
     );
   }
 
@@ -311,6 +348,7 @@ class _TenantUtilityReadingScreenState extends State<TenantUtilityReadingScreen>
             const SizedBox(height: 12),
             MeterNotice.success('Đã duyệt. Chỉ số này được dùng để tính hóa đơn.'),
           ],
+          _buildQueuedNotice(svc),
           if (canSubmit) ...[
             const SizedBox(height: 12),
             SizedBox(

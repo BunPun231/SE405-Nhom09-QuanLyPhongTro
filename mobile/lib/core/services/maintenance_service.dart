@@ -156,6 +156,8 @@ class MaintenanceService {
     String category = 'OTHER',
     String priority = 'MEDIUM',
     List<XFile> photos = const [],
+    List<http.MultipartFile>? files, // ảnh đã đọc sẵn, thay cho [photos]
+    String? clientRequestId,
   }) async {
     final data = await ApiClient.postMultipart(
       '/api/maintenance/tickets',
@@ -164,8 +166,9 @@ class MaintenanceService {
         'category': category,
         'description': description,
         'priority': priority,
+        if (clientRequestId != null) 'clientRequestId': clientRequestId,
       },
-      files: await _toMultipart(photos),
+      files: files ?? await _toMultipart(photos),
     );
     return _ticket(data);
   }

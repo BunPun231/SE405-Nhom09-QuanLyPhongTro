@@ -1,13 +1,19 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/offline/offline_cache.dart';
 import '../../core/offline/offline_prefetch.dart';
+import '../../core/offline/outbox.dart';
+import '../../core/offline/outbox_runner.dart';
 import '../../core/models/app_models.dart';
 import '../../core/network/api_client.dart';
 import '../../core/session/user_session.dart';
 import '../widgets/mobile_header.dart';
 import '../widgets/mobile_bottom_nav.dart';
 import '../widgets/mobile_menu_drawer.dart';
+import '../widgets/outbox_strip.dart';
+import '../widgets/session_expired_strip.dart';
 import 'auth/app_router.dart';
 
 // Manager Screens
@@ -71,6 +77,14 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
   bool _wasOffline = OfflineStatus.savedAt.value != null;
 
+  /// Gửi các mục lưu lúc mất mạng.
+  final _outboxRunner = OutboxRunner();
+  StreamSubscription<int>? _flushedSub;
+
+  // Nhớ tài khoản đang dùng: có màn hình xóa phiên trước khi gọi đăng xuất.
+  String? _userId;
+  String? _tenantId;
+
   /// Banner vừa tắt (có mạng lại): tải sẵn lần nữa.
   void _onOfflineStatusChanged() {
     final offline = OfflineStatus.savedAt.value != null;
@@ -81,6 +95,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   @override
   void dispose() {
     OfflineStatus.savedAt.removeListener(_onOfflineStatusChanged);
+    _flushedSub?.cancel();
+    _outboxRunner.dispose();
     super.dispose();
   }
 
@@ -93,6 +109,13 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     // Đang có mạng thì tải sẵn các danh sách chính để xem được khi mất mạng.
     WidgetsBinding.instance.addPostFrameCallback((_) => OfflinePrefetch.run(widget.initialRole));
     _currentPage = _defaultPageForRole(widget.initialRole);
+    _userId = ApiClient.userId;
+    _tenantId = ApiClient.tenantId;
+    _flushedSub = Outbox.flushed.listen((n) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Đã gửi $n mục đã lưu trên máy.')));
+    });
+    _outboxRunner.start();
   }
 
   String _defaultPageForRole(UserRole role) {
@@ -104,7 +127,21 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     }
   }
 
+  /// Hết phiên: về trang đăng nhập mà không gọi đăng xuất, để giữ bản lưu offline.
+  void _signInAgain() {
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const AppRouter()),
+      (route) => false,
+    );
+  }
+
   Future<void> _handleLogout() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final signedIn = ApiClient.userId != null;
+    final queued = await Outbox.count(
+      userId: signedIn ? ApiClient.userId : _userId,
+      tenantId: signedIn ? ApiClient.tenantId : _tenantId,
+    );
     await ApiClient.logout();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('user_role');
@@ -114,6 +151,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       MaterialPageRoute(builder: (_) => const AppRouter()),
       (route) => false,
     );
+    if (queued > 0) {
+      messenger.showSnackBar(SnackBar(content: Text('Còn $queued mục chưa gửi, sẽ gửi khi bạn đăng nhập lại.')));
+    }
   }
 
   void _navigateTo(String page) {
@@ -282,6 +322,12 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                 onOpenMenu: () => setState(() => _isMenuOpen = true),
                 onOpenNotifications: _showNotificationsSheet,
                 unreadCount: _notifications.where((n) => n.unread).length,
+              ),
+              ValueListenableBuilder<bool>(
+                valueListenable: ApiClient.sessionExpired,
+                builder: (context, expired, _) => expired
+                    ? SessionExpiredStrip(userId: _userId, tenantId: _tenantId, onTap: _signInAgain)
+                    : const OutboxStrip(),
               ),
               // Main body
               Expanded(

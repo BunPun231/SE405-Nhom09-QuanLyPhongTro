@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../offline/offline_cache.dart';
+import '../offline/outbox.dart';
 import 'api_exception.dart';
 import 'error_messages.dart';
 
@@ -41,6 +42,10 @@ class ApiClient {
   /// (tải sẵn, request chậm) biết mình thuộc phiên cũ.
   static int get session => _session;
 
+  /// Phiên bị máy chủ từ chối (hết hạn) chứ không phải người dùng tự đăng xuất: để giao
+  /// diện nhắc đăng nhập lại, vì gửi ngầm và tải sẵn không hiện lỗi nào.
+  static final sessionExpired = ValueNotifier<bool>(false);
+
   static Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
     _accessToken = prefs.getString('access_token');
@@ -48,6 +53,8 @@ class ApiClient {
     _userId = prefs.getString('user_id');
     _userId ??= _userIdFromToken(_accessToken);
     await OfflineCache.init();
+    await Outbox.init();
+    await Outbox.refresh();
   }
 
   static Future<void> setSession({
@@ -58,6 +65,7 @@ class ApiClient {
     _accessToken = accessToken;
     _tenantId = tenantId;
     _userId = userId;
+    sessionExpired.value = false;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('access_token', accessToken);
     if (tenantId != null) {
@@ -78,10 +86,12 @@ class ApiClient {
       await OfflineCache.clear();
       await prefs.setString(_offlineOwnerKey, owner);
     }
+    await Outbox.refresh();
   }
 
   /// Người dùng tự đăng xuất: xóa phiên và toàn bộ bản lưu offline trên máy.
   static Future<void> logout() async {
+    sessionExpired.value = false;
     await _clearSession();
     // Bản lưu offline có dữ liệu khách thuê, hóa đơn: không để lại cho người dùng sau.
     await OfflineCache.clear();
@@ -99,6 +109,9 @@ class ApiClient {
     await prefs.remove('user_id');
     await prefs.remove('user_role');
     await prefs.remove('user_fullname');
+    // Chỉ làm trống danh sách đang hiện; mục chờ gửi vẫn nằm trên máy. Để cuối cùng cho
+    // việc đọc cơ sở dữ liệu không làm chậm việc xóa token.
+    await Outbox.refresh();
   }
 
   static String? get accessToken => _accessToken;
@@ -154,6 +167,7 @@ class ApiClient {
       if (err.code == 'INVALID_CREDENTIALS' || !hadSession) throw err;
       // Hết phiên: giữ bản lưu offline (khóa đã theo người dùng) để đăng nhập lại vẫn xem được.
       _clearSession();
+      sessionExpired.value = true;
       // Về trang đăng nhập thì không còn màn nào hiện bản lưu: tắt banner.
       if (OfflineQuiet.current == null) OfflineStatus.backOnline();
       throw ApiException(ApiMessages.sessionExpired, statusCode: 401, code: err.code);
@@ -270,6 +284,7 @@ class ApiClient {
     dynamic body,
     Map<String, String>? headers,
     Map<String, dynamic>? params,
+    Duration timeout = _timeout,
   }) async {
     var uri = Uri.parse('$baseUrl$endpoint');
     if (params != null && params.isNotEmpty) {
@@ -277,11 +292,14 @@ class ApiClient {
         queryParameters: params.map((k, v) => MapEntry(k, v.toString())),
       );
     }
-    final response = await _send(() => http.post(
-          uri,
-          headers: _buildHeaders(headers),
-          body: body != null ? jsonEncode(body) : null,
-        ));
+    final response = await _send(
+      () => http.post(
+        uri,
+        headers: _buildHeaders(headers),
+        body: body != null ? jsonEncode(body) : null,
+      ),
+      timeout: timeout,
+    );
     return _processResponse(response);
   }
 

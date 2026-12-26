@@ -14,13 +14,18 @@ import 'package:room_rental_mobile/core/offline/offline_store.dart';
 import 'package:room_rental_mobile/presentation/screens/main_navigation_screen.dart';
 import 'package:room_rental_mobile/presentation/screens/manager/manager_contracts_screen.dart';
 import 'package:room_rental_mobile/presentation/screens/manager/manager_dashboard_screen.dart';
+import 'package:room_rental_mobile/presentation/screens/manager/manager_devices_screen.dart';
 import 'package:room_rental_mobile/presentation/screens/manager/manager_invoices_screen.dart';
+import 'package:room_rental_mobile/presentation/screens/manager/manager_maintenance_screen.dart';
 import 'package:room_rental_mobile/presentation/screens/manager/manager_rooms_screen.dart';
 import 'package:room_rental_mobile/presentation/screens/manager/manager_tenants_screen.dart';
 import 'package:room_rental_mobile/presentation/screens/manager/manager_utility_reading_screen.dart';
+import 'package:room_rental_mobile/presentation/screens/technician/technician_equipment_screen.dart';
+import 'package:room_rental_mobile/presentation/screens/technician/technician_tasks_screen.dart';
 import 'package:room_rental_mobile/presentation/screens/tenant/tenant_contract_screen.dart';
 import 'package:room_rental_mobile/presentation/screens/tenant/tenant_home_screen.dart';
 import 'package:room_rental_mobile/presentation/screens/tenant/tenant_invoices_screen.dart';
+import 'package:room_rental_mobile/presentation/screens/tenant/tenant_maintenance_screen.dart';
 import 'package:room_rental_mobile/presentation/screens/tenant/tenant_utility_reading_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -46,6 +51,11 @@ const _invoice = {
 };
 const _service = {'id': 2, 'motelId': 1, 'name': 'Điện', 'chargeType': 'METERED', 'unit': 'kWh', 'basePrice': 3500};
 const _resident = {'userId': 'u1', 'fullName': _name, 'phone': '0901234567'};
+const _ticket = {
+  'id': 9, 'motelId': 1, 'roomId': 1, 'roomNumber': '101', 'category': 'ELECTRICITY',
+  'description': 'Hỏng đèn', 'status': 'OPEN', 'priority': 'MEDIUM',
+};
+const _device = {'id': 4, 'motelId': 1, 'name': 'Máy lạnh', 'totalQuantity': 1, 'availableQuantity': 1};
 
 /// Dữ liệu cho từng API; null nếu test chưa biết API đó.
 Object? _bodyFor(String path) {
@@ -70,6 +80,12 @@ Object? _bodyFor(String path) {
   if (path == '/api/residents/search') return _page([_resident]);
   if (path == '/api/residents') return _page([_resident], totalPages: 2);
   if (path == '/api/v1/meter-readings') return <Object>[];
+  if (path == '/api/maintenance/my-tickets' ||
+      path == '/api/maintenance/my-tasks' ||
+      path == '/api/maintenance/motels/1/tickets') {
+    return _page([_ticket]);
+  }
+  if (path == '/api/motels/1/devices') return _page([_device]);
   return null;
 }
 
@@ -445,6 +461,46 @@ void main() {
             '/api/v1/meter-readings',
           },
           shows: find.textContaining('101'));
+    });
+
+    testWidgets('khách thuê: sự cố', (tester) async {
+      await check(tester,
+          role: UserRole.tenant,
+          screen: const TenantMaintenanceScreen(),
+          paths: {'/api/maintenance/my-tickets', '/api/contracts/resident/u1'},
+          shows: find.textContaining('101'));
+    });
+
+    testWidgets('chủ trọ: bảo trì', (tester) async {
+      await check(tester,
+          role: UserRole.manager,
+          screen: const ManagerMaintenanceScreen(),
+          paths: {'/api/motels', '/api/maintenance/motels/1/tickets'},
+          shows: find.textContaining('101'));
+    });
+
+    testWidgets('chủ trọ: thiết bị', (tester) async {
+      await check(tester,
+          role: UserRole.manager,
+          screen: const ManagerDevicesScreen(),
+          paths: {'/api/motels', '/api/motels/1/devices'},
+          shows: find.textContaining('Máy lạnh'));
+    });
+
+    testWidgets('kỹ thuật viên: việc được giao', (tester) async {
+      await check(tester,
+          role: UserRole.technician,
+          screen: const TechnicianTasksScreen(),
+          paths: {'/api/maintenance/my-tasks'},
+          shows: find.textContaining('101'));
+    });
+
+    testWidgets('kỹ thuật viên: thiết bị', (tester) async {
+      await check(tester,
+          role: UserRole.technician,
+          screen: const TechnicianEquipmentScreen(),
+          paths: {'/api/maintenance/my-tasks', '/api/motels/1/devices'},
+          shows: find.textContaining('Máy lạnh'));
     });
 
     testWidgets('banner tắt (có mạng lại) thì tải sẵn lần nữa', (tester) async {

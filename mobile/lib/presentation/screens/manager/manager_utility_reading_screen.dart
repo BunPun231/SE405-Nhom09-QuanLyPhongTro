@@ -1,9 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../../core/constants/app_colors.dart';
+import '../../../core/offline/offline_writes.dart';
+import '../../../core/offline/outbox.dart';
 import '../../../core/services/meter_reading_service.dart';
 import '../../../core/services/motel_service.dart';
 import '../../../core/services/service_service.dart';
+import '../../widgets/outbox_list.dart';
 import '../tenant/meter/meter_history_view.dart';
 import '../tenant/meter/meter_submit_screen.dart';
 import '../tenant/meter/meter_widgets.dart';
@@ -52,12 +57,22 @@ class _ManagerUtilityReadingScreenState extends State<ManagerUtilityReadingScree
   String _filter = MeterStatus.pending;
   final Set<int> _busyIds = {};
   bool _bulkBusy = false;
+  StreamSubscription<OutboxItem>? _sentSub;
 
   @override
   void initState() {
     super.initState();
     _monthKey = MeterRules.monthKeyOf(DateTime.now());
     _loadMotels();
+    _sentSub = Outbox.sent
+        .where((i) => i.kind == OfflineWrites.meterKind)
+        .listen((_) => _refreshReadings(quiet: true));
+  }
+
+  @override
+  void dispose() {
+    _sentSub?.cancel();
+    super.dispose();
   }
 
   Future<void> _loadMotels() async {
@@ -145,13 +160,15 @@ class _ManagerUtilityReadingScreenState extends State<ManagerUtilityReadingScree
     return result;
   }
 
-  Future<void> _refreshReadings() async {
+  Future<void> _refreshReadings({bool quiet = false}) async {
+    // Chưa tải xong phòng thì lượt tải đầu sẽ tự lấy chỉ số mới.
+    if (quiet && _rooms.isEmpty) return;
     try {
       final readings = await MeterReadingApi.list(size: 2000);
       final roomIds = _rooms.map((r) => r.id).toSet();
       if (mounted) setState(() => _readings = readings.where((r) => roomIds.contains(r.roomId)).toList());
     } catch (e) {
-      _snack('Không tải lại được: ${meterErrorText(e)}', error: true);
+      if (!quiet) _snack('Không tải lại được: ${meterErrorText(e)}', error: true);
     }
   }
 
@@ -446,6 +463,7 @@ class _ManagerUtilityReadingScreenState extends State<ManagerUtilityReadingScree
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
         children: [
+          const OutboxList(kind: OfflineWrites.meterKind),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(

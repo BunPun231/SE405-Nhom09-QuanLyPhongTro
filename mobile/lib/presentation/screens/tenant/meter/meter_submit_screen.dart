@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/network/api_exception.dart';
+import '../../../../core/offline/offline_writes.dart';
 import '../../../../core/services/meter_reading_service.dart';
 import '../../../../core/utils/media_helper.dart';
 import 'meter_widgets.dart';
@@ -245,15 +246,23 @@ class _MeterSubmitScreenState extends State<MeterSubmitScreen> {
 
     setState(() => _submitting = true);
     try {
-      final saved = await MeterReadingApi.submit(
+      final saved = await OfflineWrites.submitMeter(
         roomId: widget.roomId,
+        roomLabel: widget.roomLabel,
         serviceId: widget.serviceId,
+        serviceName: widget.serviceName,
+        unit: widget.unit,
         billingMonth: _billingMonth,
         newReading: value,
         base64Image: _image?.base64,
         mimeType: _image == null ? null : MeterRules.mimeTypeFor(_image!.name),
       );
       if (!mounted) return;
+      if (saved == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Chưa có mạng. Đã lưu trên máy, sẽ tự gửi khi có mạng.')),
+        );
+      }
       Navigator.pop(context, saved);
     } catch (e) {
       if (!mounted) return;

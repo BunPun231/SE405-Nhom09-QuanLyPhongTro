@@ -375,15 +375,19 @@ class MeterReadingApi {
     required double newReading,
     String? base64Image,
     String? mimeType,
+    Duration? timeout,
   }) async {
-    final data = await ApiClient.post(_base, body: {
+    final body = {
       'roomId': roomId,
       'serviceId': serviceId,
       'billingMonth': billingMonth,
       'newReading': newReading,
       if (base64Image != null) 'base64Image': base64Image,
       if (base64Image != null) 'mimeType': mimeType ?? 'image/jpeg',
-    });
+    };
+    final data = timeout == null
+        ? await ApiClient.post(_base, body: body)
+        : await ApiClient.post(_base, body: body, timeout: timeout);
     return MeterReading.fromJson(Map<String, dynamic>.from(data as Map));
   }
 
