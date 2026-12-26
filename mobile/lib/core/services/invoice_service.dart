@@ -662,8 +662,9 @@ class InvoiceService {
   }
 
   /// UC75: Get invoice detail — GET /api/v1/invoices/{id}
-  static Future<InvoiceResult> get(int invoiceId) async {
-    final data = await ApiClient.get('/api/v1/invoices/$invoiceId');
+  /// [fresh] = true: luôn hỏi máy chủ, không dùng bản lưu offline (vd. kiểm tra đã thanh toán chưa).
+  static Future<InvoiceResult> get(int invoiceId, {bool fresh = false}) async {
+    final data = await ApiClient.get('/api/v1/invoices/$invoiceId', offlineCache: !fresh);
     return InvoiceResult.fromJson(data as Map<String, dynamic>);
   }
 

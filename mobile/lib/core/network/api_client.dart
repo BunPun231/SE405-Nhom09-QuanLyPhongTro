@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../offline/offline_cache.dart';
 import 'api_exception.dart';
 import 'error_messages.dart';
 
@@ -26,6 +27,10 @@ class ApiClient {
   static const String _tenantHeader = 'X-Tenant-Id';
   static const Duration _timeout = Duration(seconds: 30);
 
+  /// Đã có bản lưu offline thì chỉ chờ chừng này rồi hiện bản lưu (mạng yếu).
+  /// Request vẫn chạy tiếp; xong thì bản lưu được cập nhật cho lần sau.
+  static Duration offlineFallbackTimeout = const Duration(seconds: 5);
+
   static String? _accessToken;
   static String? _tenantId;
   static String? _userId;
@@ -36,6 +41,7 @@ class ApiClient {
     _tenantId = prefs.getString('tenant_id');
     _userId = prefs.getString('user_id');
     _userId ??= _userIdFromToken(_accessToken);
+    await OfflineCache.init();
   }
 
   static Future<void> setSession({
@@ -70,6 +76,9 @@ class ApiClient {
     await prefs.remove('user_id');
     await prefs.remove('user_role');
     await prefs.remove('user_fullname');
+    // Bản lưu offline có dữ liệu khách thuê, hóa đơn: không để lại cho người dùng sau.
+    await OfflineCache.clear();
+    OfflineStatus.backOnline();
   }
 
   static String? get accessToken => _accessToken;
@@ -183,10 +192,14 @@ class ApiClient {
     }
   }
 
+  /// GET có bản lưu offline: thành công thì lưu lại; mất mạng hoặc quá giờ thì trả bản lưu
+  /// (và bật banner offline). Máy chủ trả lỗi (4xx, 5xx) thì vẫn báo lỗi, không dùng bản lưu.
+  /// [offlineCache] = false cho dữ liệu phải luôn mới (vd. kiểm tra đã thanh toán chưa).
   static Future<dynamic> get(
     String endpoint, {
     Map<String, String>? headers,
     Map<String, dynamic>? params,
+    bool offlineCache = true,
   }) async {
     var uri = Uri.parse('$baseUrl$endpoint');
     if (params != null && params.isNotEmpty) {
@@ -194,8 +207,35 @@ class ApiClient {
         queryParameters: params.map((k, v) => MapEntry(k, v.toString())),
       );
     }
-    final response = await _send(() => http.get(uri, headers: _buildHeaders(headers)));
-    return _processResponse(response);
+    final key = offlineCache ? OfflineCache.keyFor(uri, userId: userId, tenantId: _tenantId) : null;
+    final hasCopy = key != null && OfflineCache.has(key);
+    final request = http.get(uri, headers: _buildHeaders(headers));
+
+    final http.Response response;
+    try {
+      response = await _send(() => request, timeout: hasCopy ? offlineFallbackTimeout : _timeout);
+    } on ApiException catch (e) {
+      if (!e.isNetworkError || key == null) rethrow;
+      if (hasCopy) {
+        // Mạng chậm: request có thể xong sau đó, khi ấy cập nhật bản lưu cho lần sau.
+        // Đã đăng xuất trong lúc chờ thì bỏ, không ghi lại dữ liệu của người trước.
+        request.then((r) {
+          if (_accessToken == null || r.statusCode < 200 || r.statusCode >= 300) return;
+          OfflineCache.write(key, _processResponse(r));
+        }, onError: (_) {}).ignore();
+      }
+      final copy = await OfflineCache.read(key);
+      if (copy == null) {
+        throw const ApiException(ApiMessages.noOfflineData, isNetworkError: true);
+      }
+      OfflineStatus.showingCache(copy.savedAt);
+      return copy.data;
+    }
+
+    final data = _processResponse(response);
+    OfflineStatus.backOnline();
+    if (key != null && _accessToken != null) await OfflineCache.write(key, data);
+    return data;
   }
 
   static Future<dynamic> post(

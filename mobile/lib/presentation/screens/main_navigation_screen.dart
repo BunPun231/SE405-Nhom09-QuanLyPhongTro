@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../core/offline/offline_prefetch.dart';
 import '../../core/models/app_models.dart';
 import '../../core/network/api_client.dart';
 import '../../core/session/user_session.dart';
@@ -72,6 +73,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     super.initState();
     _currentRole = widget.initialRole;
     UserSession.displayName.value = widget.userName;
+    // Đang có mạng thì tải sẵn các danh sách chính để xem được khi mất mạng.
+    WidgetsBinding.instance.addPostFrameCallback((_) => OfflinePrefetch.run(widget.initialRole));
     _currentPage = _defaultPageForRole(widget.initialRole);
   }
 

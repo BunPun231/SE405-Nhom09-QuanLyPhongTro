@@ -34,6 +34,7 @@ class ApiMessages {
   static const timeout = 'Máy chủ phản hồi quá lâu. Vui lòng thử lại sau.';
   static const sessionExpired = 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.';
   static const unknown = 'Đã xảy ra lỗi. Vui lòng thử lại.';
+  static const noOfflineData = 'Chưa có dữ liệu offline, hãy kết nối mạng để tải.';
 
   static String forStatus(int status) {
     switch (status) {
