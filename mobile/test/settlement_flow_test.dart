@@ -99,6 +99,87 @@ void main() {
     expect(find.textContaining('50% giá thuê'), findsOneWidget);
   });
 
+  group('lập hợp đồng: dịch vụ đi kèm', () {
+    const services = [
+      {'id': 7, 'motelId': 1, 'name': 'Điện', 'chargeType': 'METERED', 'mandatory': true},
+      {'id': 8, 'motelId': 1, 'name': 'Gửi xe', 'chargeType': 'PER_QUANTITY', 'mandatory': false},
+      {'id': 9, 'motelId': 1, 'name': 'Internet', 'chargeType': 'FIXED', 'mandatory': false},
+    ];
+
+    Future<void> pickRoomAndFillGuest(WidgetTester tester) async {
+      await tester.pumpWidget(const MaterialApp(home: ManagerContractsScreen()));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(DropdownButtonFormField<RoomResult>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Khu A - P.101').last);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextField, 'Nguyễn Văn A'), 'Trần Thị Bích');
+      await tester.enterText(find.widgetWithText(TextField, '0901234567'), '0912345678');
+      await tester.enterText(find.widgetWithText(TextField, '079090000000'), '079123456789');
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> tapCreate(WidgetTester tester) async {
+      await tester.ensureVisible(find.text('Tạo Hợp Đồng'));
+      await tester.tap(find.text('Tạo Hợp Đồng'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('gửi lên dịch vụ bắt buộc và dịch vụ phòng đang dùng kèm số lượng', (tester) async {
+      _bigScreen(tester);
+      final posts = <Map<String, dynamic>>[];
+
+      await http.runWithClient(() async {
+        await pickRoomAndFillGuest(tester);
+        await tester.tap(find.byTooltip('Tăng số lượng Gửi xe'));
+        await tester.pumpAndSettle();
+        await tapCreate(tester);
+      }, () => MockClient((req) async {
+            if (req.method == 'POST' && req.url.path == '/api/contracts') {
+              posts.add(jsonDecode(req.body) as Map<String, dynamic>);
+              return _json({'id': 2});
+            }
+            if (req.url.path == '/api/motels') return _json(_page([_motel]));
+            if (req.url.path.endsWith('/rooms')) return _json(_page([_room]));
+            if (req.url.path == '/api/motels/1/services') return _json(_page(services));
+            if (req.url.path == '/api/motels/1/services/by-room/10') return _json([services[1]]);
+            return _json(_page([]));
+          }));
+
+      expect(posts, hasLength(1));
+      expect(
+        posts.single['serviceItems'],
+        unorderedEquals([
+          {'serviceId': 7, 'quantity': 1},
+          {'serviceId': 8, 'quantity': 2},
+        ]),
+      );
+    });
+
+    testWidgets('không tải được dịch vụ thì báo lỗi và chưa cho tạo', (tester) async {
+      _bigScreen(tester);
+      final calls = <String>[];
+
+      await http.runWithClient(() async {
+        await pickRoomAndFillGuest(tester);
+        expect(find.textContaining('Không tải được dịch vụ'), findsOneWidget);
+        expect(find.text('Thử lại'), findsOneWidget);
+        await tapCreate(tester);
+      }, () => MockClient((req) async {
+            calls.add('${req.method} ${req.url.path}');
+            if (req.url.path == '/api/motels') return _json(_page([_motel]));
+            if (req.url.path.endsWith('/rooms')) return _json(_page([_room]));
+            if (req.url.path.startsWith('/api/motels/1/services')) return _json({'message': 'Lỗi máy chủ'}, 500);
+            return _json(_page([]));
+          }));
+
+      expect(calls.where((c) => c.startsWith('POST')), isEmpty);
+      expect(find.text('Chưa tải xong dịch vụ của phòng, vui lòng thử lại!'), findsOneWidget);
+    });
+  });
+
   group('hợp đồng chờ thanh lý', () {
     Future<List<String>> openSettlement(WidgetTester tester, {required bool hasInvoice}) async {
       _bigScreen(tester);

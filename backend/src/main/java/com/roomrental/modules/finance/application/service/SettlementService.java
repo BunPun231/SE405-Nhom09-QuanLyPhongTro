@@ -443,7 +443,12 @@ public class SettlementService {
             throw BaseException.badRequest("Cần cung cấp hoặc lên lịch ngày chuyển đi");
         }
 
-        long daysLived = moveOutDate.getDayOfMonth();
+        // Count from the contract start when the resident moved in during the move-out month, else from the 1st.
+        java.time.LocalDate firstDay = moveOutDate.withDayOfMonth(1);
+        if (contract.getStartDate() != null && contract.getStartDate().isAfter(firstDay)) {
+            firstDay = contract.getStartDate();
+        }
+        long daysLived = Math.max(0, java.time.temporal.ChronoUnit.DAYS.between(firstDay, moveOutDate) + 1);
         int daysInMonth = YearMonth.from(moveOutDate).lengthOfMonth();
         BigDecimal proRatedRent = contract.getRentPrice()
             .multiply(BigDecimal.valueOf(daysLived))

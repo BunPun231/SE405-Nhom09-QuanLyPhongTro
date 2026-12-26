@@ -3,6 +3,7 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/services/contract_service.dart';
 import '../../../core/services/motel_service.dart';
 import '../../../core/services/resident_service.dart';
+import '../../../core/services/service_service.dart';
 
 class ManagerContractsScreen extends StatefulWidget {
   /// Khi truyền [roomId], chỉ hiển thị hợp đồng của phòng đó và có thanh tiêu đề + nút quay lại
@@ -1214,6 +1215,13 @@ class _ManagerContractsScreenState extends State<ManagerContractsScreen> {
     final idCardCtrl = TextEditingController();
     final emailCtrl = TextEditingController();
 
+    // Dịch vụ đi kèm: serviceId -> số lượng. Phải gửi lên khi tạo, vì lúc thu cọc backend hủy
+    // mọi dịch vụ đang gán cho phòng mà không có trong hợp đồng.
+    List<ServiceResult> services = [];
+    final serviceQty = <int, int>{};
+    bool servicesReady = false;
+    String? servicesError;
+
     String repType = 'new'; // 'existing' | 'new'
     ResidentResult? selectedResident = residents.isNotEmpty ? residents.first : null;
 
@@ -1222,7 +1230,32 @@ class _ManagerContractsScreenState extends State<ManagerContractsScreen> {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setCreateState) => Padding(
+        builder: (ctx, setCreateState) {
+          Future<void> loadServices(RoomResult room) async {
+            setCreateState(() {
+              services = [];
+              serviceQty.clear();
+              servicesReady = false;
+              servicesError = null;
+            });
+            try {
+              final all = await ServiceService.list(room.motelId);
+              final assigned = (await ServiceService.listByRoom(room.motelId, room.id)).map((s) => s.id).toSet();
+              if (!ctx.mounted || selectedRoom?.id != room.id) return;
+              setCreateState(() {
+                services = all;
+                for (final s in all) {
+                  if (s.mandatory || assigned.contains(s.id)) serviceQty[s.id] = 1;
+                }
+                servicesReady = true;
+              });
+            } catch (e) {
+              if (!ctx.mounted || selectedRoom?.id != room.id) return;
+              setCreateState(() => servicesError = _errMsg(e));
+            }
+          }
+
+          return Padding(
           padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
           child: Container(
             decoration: const BoxDecoration(
@@ -1290,14 +1323,17 @@ class _ManagerContractsScreenState extends State<ManagerContractsScreen> {
                                 ),
                               ))
                           .toList(),
-                      onChanged: (val) => setCreateState(() {
-                        selectedRoom = val;
-                        final price = val?.basePrice ?? 0;
-                        rentPriceCtrl.text = price > 0 ? price.toStringAsFixed(0) : '';
-                        depositCtrl.text = price > 0
-                            ? ContractService.defaultDeposit(price, _depositPercents[val!.motelId]).toStringAsFixed(0)
-                            : '';
-                      }),
+                      onChanged: (val) {
+                        setCreateState(() {
+                          selectedRoom = val;
+                          final price = val?.basePrice ?? 0;
+                          rentPriceCtrl.text = price > 0 ? price.toStringAsFixed(0) : '';
+                          depositCtrl.text = price > 0
+                              ? ContractService.defaultDeposit(price, _depositPercents[val!.motelId]).toStringAsFixed(0)
+                              : '';
+                        });
+                        if (val != null) loadServices(val);
+                      },
                     ),
                   const SizedBox(height: 14),
 
@@ -1390,6 +1426,61 @@ class _ManagerContractsScreenState extends State<ManagerContractsScreen> {
                       Expanded(child: _buildField('Ngày kết thúc', endCtrl, '2027-10-01', Icons.event_outlined)),
                     ],
                   ),
+                  if (selectedRoom != null) ...[
+                    const SizedBox(height: 14),
+                    const Text('Dịch vụ đi kèm', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF374151))),
+                    if (servicesError != null)
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text('Không tải được dịch vụ: $servicesError', style: const TextStyle(fontSize: 12, color: AppColors.danger)),
+                          ),
+                          TextButton(onPressed: () => loadServices(selectedRoom!), child: const Text('Thử lại')),
+                        ],
+                      )
+                    else if (!servicesReady)
+                      const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: LinearProgressIndicator())
+                    else if (services.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 6),
+                        child: Text('Khu trọ chưa có dịch vụ nào.', style: TextStyle(fontSize: 12, color: AppColors.textSecondaryLight)),
+                      )
+                    else
+                      for (final s in services)
+                        Row(
+                          children: [
+                            Expanded(
+                              // Material riêng: nền trắng của sheet sẽ che hiệu ứng chạm của ListTile.
+                              child: Material(
+                              type: MaterialType.transparency,
+                              child: CheckboxListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                controlAffinity: ListTileControlAffinity.leading,
+                                title: Text(s.mandatory ? '${s.name} (bắt buộc)' : s.name, style: const TextStyle(fontSize: 13)),
+                                value: serviceQty.containsKey(s.id),
+                                onChanged: s.mandatory
+                                    ? null
+                                    : (on) => setCreateState(() => on == true ? serviceQty[s.id] = 1 : serviceQty.remove(s.id)),
+                              ),
+                              ),
+                            ),
+                            if (s.chargeType == 'PER_QUANTITY' && serviceQty.containsKey(s.id)) ...[
+                              IconButton(
+                                tooltip: 'Giảm số lượng ${s.name}',
+                                icon: const Icon(Icons.remove_circle_outline, size: 20),
+                                onPressed: serviceQty[s.id]! > 1 ? () => setCreateState(() => serviceQty[s.id] = serviceQty[s.id]! - 1) : null,
+                              ),
+                              Text('${serviceQty[s.id]}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                              IconButton(
+                                tooltip: 'Tăng số lượng ${s.name}',
+                                icon: const Icon(Icons.add_circle_outline, size: 20),
+                                onPressed: () => setCreateState(() => serviceQty[s.id] = serviceQty[s.id]! + 1),
+                              ),
+                            ],
+                          ],
+                        ),
+                  ],
                   const SizedBox(height: 24),
 
                   Row(
@@ -1418,6 +1509,13 @@ class _ManagerContractsScreenState extends State<ManagerContractsScreen> {
                               return;
                             }
 
+                            if (!servicesReady) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('Chưa tải xong dịch vụ của phòng, vui lòng thử lại!')),
+                              );
+                              return;
+                            }
+
                             // Kiểm tra ngay trên form để người dùng không mất dữ liệu đã nhập.
                             final needNewGuest = !(repType == 'existing' && selectedResident != null);
                             if (needNewGuest &&
@@ -1443,6 +1541,9 @@ class _ManagerContractsScreenState extends State<ManagerContractsScreen> {
                                 'startDate': startCtrl.text.trim(),
                                 'endDate': endCtrl.text.trim(),
                                 'depositStatus': 'UNPAID',
+                                'serviceItems': [
+                                  for (final e in serviceQty.entries) {'serviceId': e.key, 'quantity': e.value},
+                                ],
                               };
 
                               if (repType == 'existing' && selectedResident != null) {
@@ -1485,7 +1586,8 @@ class _ManagerContractsScreenState extends State<ManagerContractsScreen> {
               ),
             ),
           ),
-        ),
+        );
+        },
       ),
     );
   }

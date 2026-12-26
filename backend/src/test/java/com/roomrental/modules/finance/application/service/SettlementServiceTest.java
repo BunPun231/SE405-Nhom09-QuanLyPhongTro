@@ -3,6 +3,7 @@ package com.roomrental.modules.finance.application.service;
 import com.roomrental.common.util.TenantContext;
 import com.roomrental.modules.contract.domain.model.Contract;
 import com.roomrental.modules.contract.domain.repository.ContractRepository;
+import com.roomrental.modules.finance.application.dto.SettlementCommand;
 import com.roomrental.modules.finance.application.dto.DamageItemInput;
 import com.roomrental.modules.finance.application.strategy.BillingContext;
 import com.roomrental.modules.finance.application.strategy.BillingStrategy;
@@ -30,6 +31,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -211,5 +214,34 @@ class SettlementServiceTest {
         assertThat(captor.getValue()).anySatisfy(d -> assertThat(d.getDescription()).isEqualTo("Gửi xe (tính 15/30 ngày)"));
         assertThat(result.settlementInvoice().remainingAmount()).isEqualByComparingTo("600000");
         assertThat(result.contractStatus()).isEqualTo("PENDING_LIQUIDATION");
+    }
+
+    @ParameterizedTest(name = "start {0}, move out {1} -> rent {2}")
+    @CsvSource({
+            "2026-06-11, 2026-06-20, 1000000", // moved in this month: 10/30 days
+            "2026-06-20, 2026-06-20, 100000",  // same day: 1/30 days
+            "2026-06-01, 2026-06-15, 1500000",
+            "2026-01-20, 2026-06-15, 1500000", // moved in earlier: from the 1st
+            "2026-07-01, 2026-06-15, 0",       // leaves before the contract starts
+    })
+    void calculate_countsRentFromContractStart(LocalDate start, LocalDate moveOut, BigDecimal expectedRent) {
+        Contract contract = new Contract();
+        contract.setId(1L);
+        contract.setTenantId(tenantId);
+        contract.setRoomId(10L);
+        contract.setRentPrice(new BigDecimal("3000000"));
+        contract.setDepositAmount(BigDecimal.ZERO);
+        contract.setDepositStatus(Contract.DepositStatus.PAID);
+        contract.setStatus(Contract.ContractStatus.ACTIVE);
+        contract.setStartDate(start);
+        Room room = new Room();
+        room.setId(10L);
+        room.setMotelId(99L);
+        when(contractRepository.findByIdAndTenantId(1L, tenantId)).thenReturn(Optional.of(contract));
+        when(roomRepository.findById(10L)).thenReturn(Optional.of(room));
+
+        var result = settlementService.calculate(new SettlementCommand(1L, moveOut, null, null, List.of()));
+
+        assertThat(result.proRatedRent()).isEqualByComparingTo(expectedRent);
     }
 }
