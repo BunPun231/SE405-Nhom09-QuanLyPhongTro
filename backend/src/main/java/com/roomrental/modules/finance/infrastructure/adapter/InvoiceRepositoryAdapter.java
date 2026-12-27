@@ -97,6 +97,13 @@ public class InvoiceRepositoryAdapter implements InvoiceRepository {
     }
 
     @Override
+    public boolean existsActiveMonthlyByRoomIdAndBillingMonth(Long roomId, LocalDate billingMonth) {
+        // Hóa đơn tất toán của khách cũ không chặn khách mới ghi chỉ số trong cùng tháng
+        return jpaRepository.existsByRoomIdAndBillingMonthAndInvoiceTypeAndStatusNotAndIsDeletedFalse(
+                roomId, billingMonth, Invoice.InvoiceType.MONTHLY, Invoice.InvoiceStatus.VOID);
+    }
+
+    @Override
     public List<Invoice> findUnpaidByContractId(Long contractId) {
         return jpaRepository.findUnpaidByContractId(contractId).stream()
                 .map(mapper::toDomain).collect(Collectors.toList());

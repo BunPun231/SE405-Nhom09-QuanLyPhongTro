@@ -22,6 +22,8 @@ public interface InvoiceRepository {
     Page<Invoice> findByFilters(UUID tenantId, String status, LocalDate monthStart, LocalDate monthEnd, OffsetDateTime monthStartDateTime, OffsetDateTime monthEndDateTime, Pageable pageable);
     Page<Invoice> findByContractIdsAndFilters(UUID tenantId, List<Long> contractIds, String status, LocalDate monthStart, LocalDate monthEnd, OffsetDateTime monthStartDateTime, OffsetDateTime monthEndDateTime, Pageable pageable);
     boolean existsByContractIdAndBillingMonth(Long contractId, LocalDate billingMonth);
+    /** Kỳ của phòng đã có hóa đơn chưa hủy (không tính hóa đơn VOID hoặc đã xóa). */
+    boolean existsActiveMonthlyByRoomIdAndBillingMonth(Long roomId, LocalDate billingMonth);
     List<Invoice> findUnpaidByContractId(Long contractId);
     Optional<Invoice> findSettlementByContractId(Long contractId);
     Optional<UUID> findTenantIdByInvoiceIdNative(Long invoiceId);

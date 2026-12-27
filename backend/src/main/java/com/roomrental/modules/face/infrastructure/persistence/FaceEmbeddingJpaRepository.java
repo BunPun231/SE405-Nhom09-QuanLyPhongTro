@@ -16,6 +16,7 @@ public interface FaceEmbeddingJpaRepository extends JpaRepository<FaceEmbeddingE
     List<FaceEmbeddingEntity> findAllByUserIdAndIsDeletedFalse(UUID userId);
     Optional<FaceEmbeddingEntity> findByUserIdAndTemplateAngleAndIsDeletedFalse(UUID userId, String templateAngle);
     List<FaceEmbeddingEntity> findByTenantIdAndIsDeletedFalse(UUID tenantId);
+    boolean existsByTenantIdAndUserIdAndIsDeletedFalse(UUID tenantId, UUID userId);
 
     @Modifying
     @Transactional

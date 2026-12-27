@@ -2,6 +2,7 @@ package com.roomrental.modules.maintenance.application.service;
 
 import com.roomrental.common.dto.PageResponse;
 import com.roomrental.common.exception.BaseException;
+import com.roomrental.common.util.DeviceTime;
 import com.roomrental.common.util.SecurityUtils;
 import com.roomrental.modules.auth.infrastructure.entity.UserEntity;
 import com.roomrental.modules.auth.infrastructure.repository.UserJpaRepository;
@@ -26,6 +27,7 @@ import com.roomrental.modules.room.application.service.RoomAccessGuard;
 import com.roomrental.modules.room.domain.repository.RoomRepository;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -104,6 +106,7 @@ public class MaintenanceService {
         ticket.setRoomId(command.roomId());
         ticket.setReportedBy(reporterId);
         ticket.setClientRequestId(command.clientRequestId());
+        ticket.setPerformedAt(DeviceTime.clamp(command.performedAt()));
         
         String cat = MaintenanceCategory.OTHER.name();
         if (command.category() != null && !command.category().isBlank()) {
@@ -169,13 +172,21 @@ public class MaintenanceService {
 
     @Transactional
     public MaintenanceTicketResult completeTicket(Long ticketId, CompleteTicketCommand command) {
-        MaintenanceTicketEntity ticket = requireTicket(ticketId);
+        MaintenanceTicketEntity ticket = requireAccess(ticketRepository.findForUpdateById(ticketId)
+                .orElseThrow(() -> BaseException.notFound("MaintenanceTicket", ticketId)));
 
         if (MaintenanceStatus.COMPLETED.name().equalsIgnoreCase(ticket.getStatus())) {
-            throw BaseException.badRequest("Phiếu bảo trì đã hoàn thành không thể mở lại");
+            // App gửi lại khi mất phản hồi: không trừ kho, không tải ảnh lần nữa
+            if (command.clientRequestId() != null
+                    && command.clientRequestId().equals(ticket.getCompletionRequestId())) {
+                return toResult(ticket);
+            }
+            throw new BaseException(HttpStatus.CONFLICT, "TICKET_ALREADY_COMPLETED",
+                    "Phiếu bảo trì này đã được hoàn thành trước đó");
         }
         if (MaintenanceStatus.CANCELLED.name().equalsIgnoreCase(ticket.getStatus())) {
-            throw BaseException.badRequest("Phiếu bảo trì đã bị hủy không thể hoàn thành");
+            throw new BaseException(HttpStatus.CONFLICT, "TICKET_CANCELLED",
+                    "Phiếu bảo trì đã bị hủy nên không thể hoàn thành");
         }
 
         Room room = roomRepository.findById(ticket.getRoomId())
@@ -266,8 +277,17 @@ public class MaintenanceService {
         }
 
         ticket.setStatus(MaintenanceStatus.COMPLETED.name());
-        ticket.setCompletedAt(OffsetDateTime.now());
-        ticket.setUpdatedAt(OffsetDateTime.now());
+        OffsetDateTime now = OffsetDateTime.now();
+        OffsetDateTime performedAt = DeviceTime.clamp(command.performedAt());
+        if (performedAt == null) {
+            performedAt = now;
+        } else if (performedAt.isBefore(ticket.getCreatedAt())) {
+            performedAt = ticket.getCreatedAt();
+        }
+        ticket.setCompletedAt(performedAt);
+        ticket.setCompletionReceivedAt(now);
+        ticket.setCompletionRequestId(command.clientRequestId());
+        ticket.setUpdatedAt(now);
 
         MaintenanceTicketEntity saved = ticketRepository.save(ticket);
         return toResult(saved);
@@ -359,13 +379,16 @@ public class MaintenanceService {
      * managers those of rooms in their own workspace.
      */
     private MaintenanceTicketEntity requireTicket(Long ticketId) {
-        MaintenanceTicketEntity ticket = ticketRepository.findById(ticketId)
-                .orElseThrow(() -> BaseException.notFound("MaintenanceTicket", ticketId));
+        return requireAccess(ticketRepository.findById(ticketId)
+                .orElseThrow(() -> BaseException.notFound("MaintenanceTicket", ticketId)));
+    }
+
+    private MaintenanceTicketEntity requireAccess(MaintenanceTicketEntity ticket) {
         String role = SecurityUtils.getCurrentRole();
         if ("RESIDENT".equals(role) || "TECHNICIAN".equals(role)) {
             UUID owner = "RESIDENT".equals(role) ? ticket.getReportedBy() : ticket.getAssignedTo();
             if (!SecurityUtils.getCurrentUserId().equals(owner)) {
-                throw BaseException.notFound("MaintenanceTicket", ticketId);
+                throw BaseException.notFound("MaintenanceTicket", ticket.getId());
             }
         } else {
             roomAccessGuard.requireRoom(ticket.getRoomId());
@@ -407,6 +430,7 @@ public class MaintenanceService {
                 ticket.getCategory(), ticket.getDescription(),
                 Arrays.asList(ticket.getBeforeImages()),
                 ticket.getStatus(), ticket.getPriority(), detailResults,
-                ticket.getCreatedAt(), ticket.getUpdatedAt(), ticket.getCompletedAt());
+                ticket.getCreatedAt(), ticket.getUpdatedAt(), ticket.getCompletedAt(),
+                ticket.getPerformedAt() != null ? ticket.getPerformedAt() : ticket.getCreatedAt());
     }
 }

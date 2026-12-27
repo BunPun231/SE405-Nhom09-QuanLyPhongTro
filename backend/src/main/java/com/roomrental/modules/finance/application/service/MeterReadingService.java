@@ -1,6 +1,7 @@
 package com.roomrental.modules.finance.application.service;
 
 import com.roomrental.common.exception.BaseException;
+import com.roomrental.common.util.DeviceTime;
 import com.roomrental.common.util.SecurityUtils;
 import com.roomrental.modules.finance.application.dto.*;
 import com.roomrental.modules.finance.application.event.*;
@@ -10,6 +11,7 @@ import com.roomrental.modules.finance.domain.repository.ServiceUsageRepository;
 import com.roomrental.modules.finance.domain.model.ServiceUsage;
 import com.roomrental.modules.finance.domain.port.OcrPort;
 import com.roomrental.modules.finance.domain.port.OcrResult;
+import com.roomrental.modules.finance.domain.repository.InvoiceRepository;
 import com.roomrental.modules.finance.domain.repository.MeterReadingRepository;
 import com.roomrental.modules.room.domain.model.Room;
 import com.roomrental.modules.room.domain.model.RoomStatus;
@@ -19,6 +21,7 @@ import com.roomrental.modules.service.domain.repository.RentalServiceRepository;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -41,6 +44,7 @@ public class MeterReadingService {
     private final CloudinaryService cloudinaryService;
     private final RoomAccessGuard roomAccessGuard;
     private final RentalServiceRepository rentalServiceRepository;
+    private final InvoiceRepository invoiceRepository;
 
     public MeterReadingService(
             MeterReadingRepository meterReadingRepository,
@@ -49,7 +53,8 @@ public class MeterReadingService {
             ApplicationEventPublisher eventPublisher,
             CloudinaryService cloudinaryService,
             RoomAccessGuard roomAccessGuard,
-            RentalServiceRepository rentalServiceRepository) {
+            RentalServiceRepository rentalServiceRepository,
+            InvoiceRepository invoiceRepository) {
         this.meterReadingRepository = meterReadingRepository;
         this.serviceUsageRepository = serviceUsageRepository;
         this.ocrPort = ocrPort;
@@ -57,6 +62,7 @@ public class MeterReadingService {
         this.cloudinaryService = cloudinaryService;
         this.roomAccessGuard = roomAccessGuard;
         this.rentalServiceRepository = rentalServiceRepository;
+        this.invoiceRepository = invoiceRepository;
     }
 
     @Transactional
@@ -89,7 +95,25 @@ public class MeterReadingService {
             if (resent.isPresent()) {
                 return toResult(resent.get(), null);
             }
-            throw BaseException.badRequest("Phòng đã có chỉ số được duyệt cho tháng này");
+            throw new BaseException(HttpStatus.CONFLICT, "METER_ALREADY_APPROVED",
+                    "Phòng đã có chỉ số được duyệt cho tháng này");
+        }
+
+        if (invoiceRepository.existsActiveMonthlyByRoomIdAndBillingMonth(command.roomId(), billingMonth)) {
+            throw new BaseException(HttpStatus.CONFLICT, "METER_PERIOD_CLOSED",
+                    "Tháng này đã lập hóa đơn nên không thể ghi thêm chỉ số");
+        }
+
+        OffsetDateTime performedAt = DeviceTime.clamp(command.performedAt());
+        List<MeterReading> monthReadings = meterReadingRepository
+                .findByRoomIdAndBillingMonth(command.roomId(), billingMonth).stream()
+                .filter(r -> serviceUsageId.equals(r.getServiceUsageId()))
+                .toList();
+        // Bản ghi ngoại tuyến cũ hơn không được đè lên chỉ số đang chờ duyệt mới hơn
+        if (performedAt != null && monthReadings.stream().anyMatch(r -> r.getStatus() == MeterReadingStatus.PENDING
+                && r.getPerformedAt() != null && r.getPerformedAt().isAfter(performedAt))) {
+            throw new BaseException(HttpStatus.CONFLICT, "METER_NEWER_EXISTS",
+                    "Đã có chỉ số ghi sau thời điểm này đang chờ duyệt");
         }
 
         BigDecimal oldReading = resolveOldReading(serviceUsageId);
@@ -109,13 +133,12 @@ public class MeterReadingService {
 
         // BR70.4: a not-yet-approved reading of the same service/month is overwritten
         // instead of creating a duplicate record.
-        MeterReading reading = meterReadingRepository
-                .findByRoomIdAndBillingMonth(command.roomId(), billingMonth).stream()
-                .filter(r -> serviceUsageId.equals(r.getServiceUsageId()))
+        MeterReading reading = monthReadings.stream()
                 .filter(r -> r.getStatus() != MeterReadingStatus.APPROVED)
                 .findFirst()
                 .orElseGet(MeterReading::new);
         reading.setRejectReason(null);
+        reading.setPerformedAt(performedAt);
         reading.setTenantId(tenantId);
         reading.setRoomId(command.roomId());
         reading.setServiceUsageId(serviceUsageId);
@@ -188,6 +211,7 @@ public class MeterReadingService {
             MeterReadingStatus.PENDING.name(),
             imageUrl,
             ocrResult.confidence(),
+            null,
             null,
             null,
             null
@@ -319,7 +343,8 @@ public class MeterReadingService {
             confidence,
             reading.getCreatedAt(),
             reading.getUpdatedAt(),
-            reading.getRejectReason()
+            reading.getRejectReason(),
+            reading.getPerformedAt()
         );
     }
 

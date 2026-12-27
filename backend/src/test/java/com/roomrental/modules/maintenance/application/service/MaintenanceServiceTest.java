@@ -32,6 +32,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.math.BigDecimal;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -100,7 +101,7 @@ class MaintenanceServiceTest {
         device.setPurchasePrice(BigDecimal.valueOf(50000));
         device.setStatus(DeviceStatus.IN_STOCK);
 
-        when(ticketRepository.findById(10L)).thenReturn(Optional.of(ticket));
+        when(ticketRepository.findForUpdateById(10L)).thenReturn(Optional.of(ticket));
         when(roomRepository.findById(101L)).thenReturn(Optional.of(room));
         when(deviceRepository.findById(5L)).thenReturn(Optional.of(device));
         when(deviceUsageJpaRepository.findByDeviceId(5L)).thenReturn(List.of());
@@ -121,19 +122,17 @@ class MaintenanceServiceTest {
     }
 
     @Test
-    @DisplayName("Complete ticket when already COMPLETED: throws BaseException badRequest")
-    void completeTicket_alreadyCompleted_throwsBadRequest() {
+    @DisplayName("Complete ticket when already COMPLETED: throws 409 TICKET_ALREADY_COMPLETED")
+    void completeTicket_alreadyCompleted_throwsConflict() {
         MaintenanceTicketEntity ticket = new MaintenanceTicketEntity();
         ticket.setId(10L);
         ticket.setStatus(MaintenanceStatus.COMPLETED.name());
 
-        when(ticketRepository.findById(10L)).thenReturn(Optional.of(ticket));
+        when(ticketRepository.findForUpdateById(10L)).thenReturn(Optional.of(ticket));
 
         CompleteTicketCommand command = new CompleteTicketCommand(List.of(), "Lại hoàn thành", null);
 
-        assertThatThrownBy(() -> maintenanceService.completeTicket(10L, command))
-                .isInstanceOf(BaseException.class)
-                .hasMessageContaining("Phiếu bảo trì đã hoàn thành không thể mở lại");
+        assertConflict(() -> maintenanceService.completeTicket(10L, command), "TICKET_ALREADY_COMPLETED");
     }
 
     @Test
@@ -166,7 +165,7 @@ class MaintenanceServiceTest {
         device.setId(5L);
         device.setMotelId(2L); // Different motel!
 
-        when(ticketRepository.findById(10L)).thenReturn(Optional.of(ticket));
+        when(ticketRepository.findForUpdateById(10L)).thenReturn(Optional.of(ticket));
         when(roomRepository.findById(101L)).thenReturn(Optional.of(room));
         when(deviceRepository.findById(5L)).thenReturn(Optional.of(device));
 
@@ -195,7 +194,7 @@ class MaintenanceServiceTest {
         device.setMotelId(1L);
         device.setTotalQuantity(2);
 
-        when(ticketRepository.findById(10L)).thenReturn(Optional.of(ticket));
+        when(ticketRepository.findForUpdateById(10L)).thenReturn(Optional.of(ticket));
         when(roomRepository.findById(101L)).thenReturn(Optional.of(room));
         when(deviceRepository.findById(5L)).thenReturn(Optional.of(device));
         when(deviceUsageJpaRepository.findByDeviceId(5L)).thenReturn(List.of());
@@ -222,7 +221,7 @@ class MaintenanceServiceTest {
         room.setMotelId(1L);
         room.setRoomNumber("101");
 
-        when(ticketRepository.findById(10L)).thenReturn(Optional.of(ticket));
+        when(ticketRepository.findForUpdateById(10L)).thenReturn(Optional.of(ticket));
         when(roomRepository.findById(101L)).thenReturn(Optional.of(room));
         when(ticketRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
@@ -320,7 +319,7 @@ class MaintenanceServiceTest {
     @DisplayName("Technician cannot complete a ticket assigned to someone else")
     void technician_cannotCompleteOthersTicket() {
         signInAs("TECHNICIAN");
-        when(ticketRepository.findById(10L)).thenReturn(Optional.of(ticket(UUID.randomUUID(), UUID.randomUUID())));
+        when(ticketRepository.findForUpdateById(10L)).thenReturn(Optional.of(ticket(UUID.randomUUID(), UUID.randomUUID())));
 
         assertThatThrownBy(() -> maintenanceService.completeTicket(10L, new CompleteTicketCommand(List.of(), "x", null)))
                 .isInstanceOf(BaseException.class);
@@ -340,6 +339,107 @@ class MaintenanceServiceTest {
         assertThatThrownBy(() -> maintenanceService.assignTicket(10L, new AssignTicketCommand(tech.getId())))
                 .isInstanceOf(BaseException.class);
         verify(ticketRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Completion resent with the same clientRequestId: stock deducted once, photos uploaded once")
+    void completeTicket_resent_deductsOnce() throws Exception {
+        UUID clientRequestId = UUID.randomUUID();
+        MaintenanceTicketEntity ticket = ticket(currentUserId, null);
+        Room room = new Room();
+        room.setId(101L);
+        room.setMotelId(1L);
+        Device device = new Device();
+        device.setId(5L);
+        device.setMotelId(1L);
+        device.setTotalQuantity(10);
+        MultipartFile photo = mock(MultipartFile.class);
+
+        when(ticketRepository.findForUpdateById(10L)).thenReturn(Optional.of(ticket));
+        when(roomRepository.findById(101L)).thenReturn(Optional.of(room));
+        when(deviceRepository.findById(5L)).thenReturn(Optional.of(device));
+        when(ticketRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(cloudinaryService.uploadImage(photo, "maintenance/after")).thenReturn("https://img/a.jpg");
+
+        CompleteTicketCommand command = new CompleteTicketCommand(
+                List.of(new UsedDeviceItem(5L, 2, null)), "x", List.of(photo), null, clientRequestId);
+        maintenanceService.completeTicket(10L, command);
+        MaintenanceTicketResult again = maintenanceService.completeTicket(10L, command);
+
+        assertThat(again.status()).isEqualTo("COMPLETED");
+        assertThat(device.getTotalQuantity()).isEqualTo(8);
+        verify(deviceRepository, times(1)).save(device);
+        verify(cloudinaryService, times(1)).uploadImage(photo, "maintenance/after");
+        verify(ticketRepository, times(1)).save(any());
+
+        assertConflict(() -> maintenanceService.completeTicket(10L, new CompleteTicketCommand(
+                List.of(), "x", null, null, UUID.randomUUID())), "TICKET_ALREADY_COMPLETED");
+    }
+
+    @Test
+    @DisplayName("Completing a cancelled ticket: 409 TICKET_CANCELLED")
+    void completeTicket_cancelled_throwsConflict() {
+        MaintenanceTicketEntity ticket = ticket(currentUserId, null);
+        ticket.setStatus(MaintenanceStatus.CANCELLED.name());
+        when(ticketRepository.findForUpdateById(10L)).thenReturn(Optional.of(ticket));
+
+        assertConflict(() -> maintenanceService.completeTicket(10L,
+                new CompleteTicketCommand(List.of(), "x", null, null, UUID.randomUUID())), "TICKET_CANCELLED");
+        verify(ticketRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Completion time from the phone is kept inside [createdAt, now]")
+    void completeTicket_clampsPerformedAt() {
+        OffsetDateTime createdAt = OffsetDateTime.now().minusDays(2);
+        OffsetDateTime yesterday = createdAt.plusDays(1);
+        when(ticketRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        assertThat(completedAt(createdAt, yesterday)).isEqualTo(yesterday);
+        assertThat(completedAt(createdAt, createdAt.minusDays(1))).isEqualTo(createdAt);
+        assertThat(completedAt(createdAt, OffsetDateTime.now().plusDays(1))).isBeforeOrEqualTo(OffsetDateTime.now());
+        assertThat(completedAt(createdAt, null)).isAfter(yesterday).isBeforeOrEqualTo(OffsetDateTime.now());
+    }
+
+    private OffsetDateTime completedAt(OffsetDateTime createdAt, OffsetDateTime performedAt) {
+        MaintenanceTicketEntity ticket = ticket(currentUserId, null);
+        ticket.setCreatedAt(createdAt);
+        Room room = new Room();
+        room.setId(101L);
+        when(ticketRepository.findForUpdateById(10L)).thenReturn(Optional.of(ticket));
+        when(roomRepository.findById(101L)).thenReturn(Optional.of(room));
+
+        MaintenanceTicketResult result = maintenanceService.completeTicket(10L,
+                new CompleteTicketCommand(List.of(), null, null, performedAt, null));
+        assertThat(ticket.getCompletionReceivedAt()).isNotNull();
+        return result.completedAt();
+    }
+
+    @Test
+    @DisplayName("Create ticket: reportedAt is the phone time (future clamped), else createdAt")
+    void createTicket_reportedAt() {
+        Room room = new Room();
+        room.setId(101L);
+        when(roomRepository.findById(101L)).thenReturn(Optional.of(room));
+        when(ticketRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        OffsetDateTime past = OffsetDateTime.now().minusHours(3);
+
+        assertThat(createWith(past).reportedAt()).isEqualTo(past);
+        assertThat(createWith(OffsetDateTime.now().plusDays(1)).reportedAt()).isBeforeOrEqualTo(OffsetDateTime.now());
+        MaintenanceTicketResult without = createWith(null);
+        assertThat(without.reportedAt()).isEqualTo(without.createdAt());
+    }
+
+    private MaintenanceTicketResult createWith(OffsetDateTime performedAt) {
+        return maintenanceService.createTicket(new CreateTicketCommand(
+                101L, "OTHER", "Hỏng đèn", "MEDIUM", null, null, performedAt));
+    }
+
+    private static void assertConflict(org.assertj.core.api.ThrowableAssert.ThrowingCallable call, String code) {
+        assertThatThrownBy(call).isInstanceOfSatisfying(BaseException.class, e -> {
+            assertThat(e.getStatus().value()).isEqualTo(409);
+            assertThat(e.getCode()).isEqualTo(code);
+        });
     }
 
     private void signInAs(String role) {

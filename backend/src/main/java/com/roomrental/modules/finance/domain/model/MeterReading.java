@@ -21,6 +21,7 @@ public class MeterReading {
     private String rejectReason;
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
+    private OffsetDateTime performedAt;
 
     public MeterReading() {
     }
@@ -70,5 +71,7 @@ public class MeterReading {
     public void setCreatedAt(OffsetDateTime createdAt) { this.createdAt = createdAt; }
     public OffsetDateTime getUpdatedAt() { return updatedAt; }
     public void setUpdatedAt(OffsetDateTime updatedAt) { this.updatedAt = updatedAt; }
+    public OffsetDateTime getPerformedAt() { return performedAt; }
+    public void setPerformedAt(OffsetDateTime performedAt) { this.performedAt = performedAt; }
 }
 

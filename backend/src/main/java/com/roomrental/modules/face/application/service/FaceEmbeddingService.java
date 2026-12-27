@@ -1,11 +1,12 @@
 package com.roomrental.modules.face.application.service;
 
-import com.roomrental.common.util.TenantContext;
+import com.roomrental.common.exception.BaseException;
+import com.roomrental.common.util.SecurityUtils;
+import com.roomrental.modules.auth.infrastructure.repository.UserJpaRepository;
 import com.roomrental.modules.face.domain.model.FaceRecord;
 import com.roomrental.modules.face.infrastructure.persistence.FaceEmbeddingEntity;
 import com.roomrental.modules.face.infrastructure.persistence.FaceEmbeddingJpaRepository;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -15,21 +16,19 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
-@Slf4j
 @Service
 @RequiredArgsConstructor
 public class FaceEmbeddingService {
 
-    private static final String[] ANGLES_MULTI = {"CENTER", "LEFT_10", "RIGHT_10"};
-    private static final String[] ANGLES_SINGLE = {"CENTER"};
+    private static final String[] ANGLES = {"CENTER", "LEFT_10", "RIGHT_10"};
+    // Khớp ràng buộc chk_embedding_dimension (V34)
+    private static final int EMBEDDING_SIZE = 512;
 
     private final FaceEmbeddingJpaRepository faceEmbeddingRepository;
-
-    /* In-memory cache: userId -> list of template FaceRecords */
-    private final Map<String, List<FaceRecord>> facesByUser = new ConcurrentHashMap<>();
+    private final UserJpaRepository userRepository;
 
     /**
      * Register 1 (quick) or 3 (standard) embeddings for a user.
@@ -37,116 +36,55 @@ public class FaceEmbeddingService {
      */
     @Transactional
     public List<FaceRecord> register(String userId, String name, List<List<Double>> embeddings) {
-        if (userId == null || userId.isBlank()) {
-            throw new IllegalArgumentException("Thiếu thông tin người dùng");
-        }
-        if (embeddings == null || embeddings.isEmpty() || embeddings.size() > 3) {
-            throw new IllegalArgumentException("embeddings must be 1 (quick) or 3 (standard)");
+        UUID userUuid = requireManageableUser(userId);
+        if (embeddings == null || (embeddings.size() != 1 && embeddings.size() != ANGLES.length)) {
+            throw BaseException.badRequest("Cần 1 hoặc 3 mẫu khuôn mặt");
         }
 
-        final String normalizedUserId = userId.trim();
         final String normalizedName = (name == null || name.isBlank()) ? "Unknown" : name.trim();
-        final String[] angles = embeddings.size() == 1 ? ANGLES_SINGLE : ANGLES_MULTI;
-
-        UUID userUuid = UUID.fromString(normalizedUserId);
-        UUID tenantUuid = resolveTenantUuid();
+        UUID tenantUuid = SecurityUtils.requireTenantId();
 
         List<double[]> arrays = new ArrayList<>();
         for (List<Double> embedding : embeddings) {
-            List<Double> normalized = embedding.stream()
-                    .filter(java.util.Objects::nonNull)
-                    .map(Double::doubleValue)
-                    .toList();
-            if (normalized.isEmpty()) {
-                throw new IllegalArgumentException("embedding must not be empty");
+            double[] values = embedding == null ? new double[0] : embedding.stream()
+                    .filter(Objects::nonNull)
+                    .mapToDouble(Double::doubleValue)
+                    .toArray();
+            if (values.length != EMBEDDING_SIZE) {
+                throw BaseException.badRequest("Dữ liệu khuôn mặt không hợp lệ. Vui lòng chụp lại.");
             }
-            arrays.add(normalized.stream().mapToDouble(Double::doubleValue).toArray());
+            arrays.add(values);
         }
+
+        // Soft-delete old templates, flush, then persist the new set
+        faceEmbeddingRepository.softDeleteAllByUserId(userUuid);
+        faceEmbeddingRepository.flush();
 
         List<FaceRecord> saved = new ArrayList<>();
+        for (int i = 0; i < arrays.size(); i++) {
+            FaceEmbeddingEntity entity = new FaceEmbeddingEntity();
+            entity.setUserId(userUuid);
+            entity.setTenantId(tenantUuid);
+            entity.setUserName(normalizedName);
+            entity.setEmbeddingData(arrays.get(i));
+            entity.setTemplateAngle(ANGLES[i]);
+            entity.setEmbeddingCount(embeddings.size());
+            entity.setIsDeleted(false);
 
-        try {
-            // Soft-delete old templates, flush, then persist the new set
-            faceEmbeddingRepository.softDeleteAllByUserId(userUuid);
-            faceEmbeddingRepository.flush();
-            log.info("[FACE] Soft-deleted old templates for user: {}", userUuid);
-
-            for (int i = 0; i < arrays.size(); i++) {
-                List<Double> embList = Arrays.stream(arrays.get(i)).boxed().toList();
-                FaceEmbeddingEntity entity = new FaceEmbeddingEntity();
-                entity.setUserId(userUuid);
-                entity.setTenantId(tenantUuid);
-                entity.setUserName(normalizedName);
-                entity.setEmbeddingData(arrays.get(i));
-                entity.setTemplateAngle(angles[i]);
-                entity.setEmbeddingCount(embeddings.size());
-                entity.setIsDeleted(false);
-
-                FaceEmbeddingEntity persisted = faceEmbeddingRepository.save(entity);
-                saved.add(toFaceRecord(persisted, normalizedUserId, normalizedName, embList));
-            }
-        } catch (Exception ex) {
-            // Persistence unavailable (Kiosk demo / FK missing) -> keep in-memory only
-            saved.clear();
-            for (int i = 0; i < arrays.size(); i++) {
-                List<Double> embList = Arrays.stream(arrays.get(i)).boxed().toList();
-                saved.add(new FaceRecord(
-                        UUID.randomUUID().toString(),
-                        normalizedUserId,
-                        normalizedName,
-                        angles[i],
-                        embList,
-                        Instant.now()
-                ));
-            }
+            saved.add(toFaceRecord(faceEmbeddingRepository.save(entity)));
         }
-
-        facesByUser.put(normalizedUserId, saved);
         return saved;
-    }
-
-    public List<FaceRecord> getAll() {
-        List<FaceRecord> records = new ArrayList<>();
-        try {
-            String currentTenantStr = TenantContext.getCurrentTenantId();
-            List<FaceEmbeddingEntity> dbRecords;
-            if (currentTenantStr != null && !currentTenantStr.isBlank()) {
-                UUID tenantUuid = UUID.fromString(currentTenantStr);
-                dbRecords = faceEmbeddingRepository.findByTenantIdAndIsDeletedFalse(tenantUuid);
-            } else {
-                dbRecords = faceEmbeddingRepository.findAll().stream()
-                        .filter(e -> !Boolean.TRUE.equals(e.getIsDeleted()))
-                        .toList();
-            }
-
-            for (FaceEmbeddingEntity entity : dbRecords) {
-                List<Double> embList = Arrays.stream(entity.getEmbeddingData()).boxed().toList();
-                records.add(toFaceRecord(
-                        entity,
-                        entity.getUserId().toString(),
-                        entity.getUserName(),
-                        embList
-                ));
-            }
-
-            // rebuild cache from DB snapshot
-            facesByUser.clear();
-            records.forEach(r -> facesByUser
-                    .computeIfAbsent(r.userId(), k -> new ArrayList<>())
-                    .add(r));
-        } catch (Exception ex) {
-            // DB unavailable -> serve from in-memory cache
-            facesByUser.values().forEach(records::addAll);
-        }
-        return records;
     }
 
     /**
      * Group templates by user for GET /api/faces (multi-template response).
      */
+    @Transactional(readOnly = true)
     public Map<String, List<FaceRecord>> getAllGroupedByUser() {
         Map<String, List<FaceRecord>> grouped = new LinkedHashMap<>();
-        for (FaceRecord record : getAll()) {
+        for (FaceEmbeddingEntity entity : faceEmbeddingRepository
+                .findByTenantIdAndIsDeletedFalse(SecurityUtils.requireTenantId())) {
+            FaceRecord record = toFaceRecord(entity);
             grouped.computeIfAbsent(record.userId(), k -> new ArrayList<>()).add(record);
         }
         // Enforce stable template ordering (CENTER first, then LEFT/RIGHT)
@@ -156,47 +94,44 @@ public class FaceEmbeddingService {
     }
 
     /**
-     * Soft-delete all face templates for a user and evict from in-memory cache.
+     * Soft-delete all face templates for a user.
      */
+    @Transactional
     public void deleteByUserId(String userId) {
-        if (userId == null || userId.isBlank()) {
-            throw new IllegalArgumentException("userId is required");
-        }
-        final String normalizedUserId = userId.trim();
+        faceEmbeddingRepository.softDeleteAllByUserId(requireManageableUser(userId));
+    }
+
+    /** Khách thuê chỉ thao tác trên khuôn mặt của mình; Quản lý trên người dùng thuộc tài khoản của mình. */
+    private UUID requireManageableUser(String userId) {
+        UUID target;
         try {
-            faceEmbeddingRepository.softDeleteAllByUserId(UUID.fromString(normalizedUserId));
-        } catch (Exception ex) {
-            // continue to clear cache even if DB delete fails
+            target = UUID.fromString(userId == null ? "" : userId.trim());
+        } catch (IllegalArgumentException e) {
+            throw BaseException.badRequest("Thiếu thông tin người dùng");
         }
-        facesByUser.remove(normalizedUserId);
+        if ("RESIDENT".equals(SecurityUtils.getCurrentRole()) && !target.equals(SecurityUtils.getCurrentUserId())) {
+            throw BaseException.forbidden("Bạn chỉ được thao tác trên khuôn mặt của chính mình");
+        }
+        UUID tenantId = SecurityUtils.requireTenantId();
+        userRepository.findById(target)
+                .filter(u -> tenantId.equals(u.getTenantId()))
+                .orElseThrow(() -> BaseException.notFound("User", target));
+        return target;
     }
 
-    private UUID resolveTenantUuid() {
-        String currentTenantStr = TenantContext.getCurrentTenantId();
-        if (currentTenantStr != null && !currentTenantStr.isBlank()) {
-            return UUID.fromString(currentTenantStr);
-        }
-        return UUID.fromString("00000000-0000-0000-0000-000000000000");
-    }
-
-    private FaceRecord toFaceRecord(FaceEmbeddingEntity entity, String userId, String name, List<Double> embedding) {
+    private FaceRecord toFaceRecord(FaceEmbeddingEntity entity) {
         return new FaceRecord(
                 entity.getId().toString(),
-                userId,
-                name,
+                entity.getUserId().toString(),
+                entity.getUserName(),
                 entity.getTemplateAngle(),
-                embedding,
+                Arrays.stream(entity.getEmbeddingData()).boxed().toList(),
                 entity.getCreatedAt() != null ? entity.getCreatedAt().toInstant() : Instant.now()
         );
     }
 
     private int angleOrder(String angle) {
-        if (angle == null) return 0;
-        switch (angle) {
-            case "CENTER": return 0;
-            case "LEFT_10": return 1;
-            case "RIGHT_10": return 2;
-            default: return 3;
-        }
+        int index = Arrays.asList(ANGLES).indexOf(angle);
+        return index < 0 ? ANGLES.length : index;
     }
 }

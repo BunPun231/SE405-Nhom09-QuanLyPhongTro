@@ -57,7 +57,8 @@ public class MeterReadingController {
         }
         MeterReadingSubmitCommand cmd = new MeterReadingSubmitCommand(
             request.roomId(), request.serviceId(), request.billingMonth(),
-            request.newReading(), request.readingImageUrl(), imageBytes, request.mimeType()
+            request.newReading(), request.readingImageUrl(), imageBytes, request.mimeType(),
+            request.performedAt()
         );
         return ResponseEntity.ok(service.submit(cmd));
     }
