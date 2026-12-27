@@ -69,7 +69,7 @@ public class ActivityLogController {
         ActivityLogResult result = activityLogService.findById(id);
         UUID tenantId = SecurityUtils.requireTenantId();
         if (!result.tenantId().equals(tenantId)) {
-            throw new RuntimeException("Bạn không có quyền thực hiện thao tác này");
+            throw com.roomrental.common.exception.BaseException.notFound("ActivityLog", id);
         }
         return ResponseEntity.ok(ApiResponse.ok(result, "Success"));
     }

@@ -261,10 +261,10 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
                           Expanded(
                             child: DropdownButtonHideUnderline(
                               child: DropdownButton<String>(
-                                value: ['AVAILABLE', 'RENTED', 'DEPOSITED', 'REPAIRING', 'OUT_OF_BUSINESS']
+                                value: ['EMPTY', 'RENTED', 'DEPOSITED', 'REPAIRING', 'OUT_OF_BUSINESS']
                                         .contains(currentStatus)
                                     ? currentStatus
-                                    : 'AVAILABLE',
+                                    : 'EMPTY',
                                 isDense: true,
                                 isExpanded: true,
                                 icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 20),
@@ -304,7 +304,7 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
                                         }
                                       },
                                 items: const [
-                                  DropdownMenuItem(value: 'AVAILABLE', child: Text('Trống', overflow: TextOverflow.ellipsis)),
+                                  DropdownMenuItem(value: 'EMPTY', child: Text('Trống', overflow: TextOverflow.ellipsis)),
                                   DropdownMenuItem(value: 'RENTED', enabled: false, child: Text('Đang thuê', overflow: TextOverflow.ellipsis)),
                                   DropdownMenuItem(value: 'DEPOSITED', child: Text('Đặt cọc', overflow: TextOverflow.ellipsis)),
                                   DropdownMenuItem(value: 'REPAIRING', child: Text('Sửa chữa', overflow: TextOverflow.ellipsis)),

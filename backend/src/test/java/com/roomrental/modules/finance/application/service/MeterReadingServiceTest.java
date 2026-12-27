@@ -10,7 +10,7 @@ import com.roomrental.modules.finance.domain.port.OcrPort;
 import com.roomrental.modules.finance.domain.port.OcrResult;
 import com.roomrental.modules.room.domain.model.Room;
 import com.roomrental.modules.room.domain.model.RoomStatus;
-import com.roomrental.modules.room.domain.repository.RoomRepository;
+import com.roomrental.modules.room.application.service.RoomAccessGuard;
 import com.roomrental.modules.service.domain.repository.RentalServiceRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -46,7 +46,7 @@ class MeterReadingServiceTest {
     @Mock private OcrPort ocrPort;
     @Mock private ApplicationEventPublisher eventPublisher;
     @Mock private CloudinaryService cloudinaryService;
-    @Mock private RoomRepository roomRepository;
+    @Mock private RoomAccessGuard roomAccessGuard;
     @Mock private RentalServiceRepository rentalServiceRepository;
     @InjectMocks private MeterReadingService meterReadingService;
 
@@ -80,7 +80,7 @@ class MeterReadingServiceTest {
         usage.setId(55L);
         usage.setStartIndex(new BigDecimal("123"));
 
-        when(roomRepository.findById(10L)).thenReturn(Optional.of(room));
+        when(roomAccessGuard.requireRoom(10L)).thenReturn(room);
         when(serviceUsageRepository.findActiveByRoomIdAndServiceId(10L, 88L)).thenReturn(Optional.of(usage));
         when(meterReadingRepository.existsByServiceUsageIdAndBillingMonthAndStatus(55L, LocalDate.of(2026, 6, 1), "APPROVED"))
                 .thenReturn(false);
@@ -139,7 +139,7 @@ class MeterReadingServiceTest {
         rejected.setCreatedAt(OffsetDateTime.now().minusDays(1));
 
         LocalDate month = LocalDate.of(2026, 6, 1);
-        when(roomRepository.findById(10L)).thenReturn(Optional.of(room));
+        when(roomAccessGuard.requireRoom(10L)).thenReturn(room);
         when(serviceUsageRepository.findActiveByRoomIdAndServiceId(10L, 88L)).thenReturn(Optional.of(usage));
         when(meterReadingRepository.existsByServiceUsageIdAndBillingMonthAndStatus(55L, month, "APPROVED")).thenReturn(false);
         when(meterReadingRepository.findLatestApprovedByServiceUsageId(55L)).thenReturn(Optional.empty());
@@ -201,7 +201,7 @@ class MeterReadingServiceTest {
         approved.setNewReading(new BigDecimal(value));
 
         LocalDate month = LocalDate.of(2026, 6, 1);
-        when(roomRepository.findById(10L)).thenReturn(Optional.of(room));
+        when(roomAccessGuard.requireRoom(10L)).thenReturn(room);
         when(serviceUsageRepository.findActiveByRoomIdAndServiceId(10L, 88L)).thenReturn(Optional.of(usage));
         when(meterReadingRepository.existsByServiceUsageIdAndBillingMonthAndStatus(55L, month, "APPROVED")).thenReturn(true);
         when(meterReadingRepository.findByRoomIdAndBillingMonth(10L, month)).thenReturn(List.of(approved));

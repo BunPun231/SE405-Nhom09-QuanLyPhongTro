@@ -22,6 +22,7 @@ import com.roomrental.modules.maintenance.infrastructure.entity.MaintenanceTicke
 import com.roomrental.modules.maintenance.infrastructure.repository.MaintenanceDetailJpaRepository;
 import com.roomrental.modules.maintenance.infrastructure.repository.MaintenanceTicketJpaRepository;
 import com.roomrental.modules.room.domain.model.Room;
+import com.roomrental.modules.room.application.service.RoomAccessGuard;
 import com.roomrental.modules.room.domain.repository.RoomRepository;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -46,6 +47,7 @@ public class MaintenanceService {
     private final DeviceMovementLogJpaRepository deviceMovementLogJpaRepository;
     private final UserJpaRepository userRepository;
     private final CloudinaryService cloudinaryService;
+    private final RoomAccessGuard roomAccessGuard;
 
     public MaintenanceService(
             MaintenanceTicketJpaRepository ticketRepository,
@@ -55,7 +57,8 @@ public class MaintenanceService {
             DeviceUsageJpaRepository deviceUsageJpaRepository,
             DeviceMovementLogJpaRepository deviceMovementLogJpaRepository,
             UserJpaRepository userRepository,
-            CloudinaryService cloudinaryService) {
+            CloudinaryService cloudinaryService,
+            RoomAccessGuard roomAccessGuard) {
         this.ticketRepository = ticketRepository;
         this.detailRepository = detailRepository;
         this.roomRepository = roomRepository;
@@ -64,6 +67,7 @@ public class MaintenanceService {
         this.deviceMovementLogJpaRepository = deviceMovementLogJpaRepository;
         this.userRepository = userRepository;
         this.cloudinaryService = cloudinaryService;
+        this.roomAccessGuard = roomAccessGuard;
     }
 
     @Transactional
@@ -79,8 +83,7 @@ public class MaintenanceService {
             }
         }
 
-        Room room = roomRepository.findById(command.roomId())
-                .orElseThrow(() -> BaseException.notFound("Room", command.roomId()));
+        roomAccessGuard.requireRoom(command.roomId());
 
         // Upload before_images to Cloudinary if present
         List<String> imageUrls = new ArrayList<>();
@@ -98,7 +101,7 @@ public class MaintenanceService {
         }
 
         MaintenanceTicketEntity ticket = new MaintenanceTicketEntity();
-        ticket.setRoomId(room.getId());
+        ticket.setRoomId(command.roomId());
         ticket.setReportedBy(reporterId);
         ticket.setClientRequestId(command.clientRequestId());
         
@@ -136,15 +139,20 @@ public class MaintenanceService {
 
     @Transactional
     public MaintenanceTicketResult assignTicket(Long ticketId, AssignTicketCommand command) {
-        MaintenanceTicketEntity ticket = ticketRepository.findById(ticketId)
-                .orElseThrow(() -> BaseException.notFound("MaintenanceTicket", ticketId));
+        MaintenanceTicketEntity ticket = requireTicket(ticketId);
 
         if (MaintenanceStatus.COMPLETED.name().equalsIgnoreCase(ticket.getStatus())) {
             throw BaseException.badRequest("Phiếu bảo trì đã hoàn thành không thể mở lại");
         }
 
+        if (MaintenanceStatus.CANCELLED.name().equalsIgnoreCase(ticket.getStatus())) {
+            throw BaseException.badRequest("Phiếu bảo trì đã bị hủy không thể phân công");
+        }
+
         if (command.technicianId() != null) {
+            UUID tenantId = SecurityUtils.requireTenantId();
             UserEntity tech = userRepository.findById(command.technicianId())
+                    .filter(u -> tenantId.equals(u.getTenantId()) && "TECHNICIAN".equals(u.getRole()))
                     .orElseThrow(() -> BaseException.notFound("Technician", command.technicianId()));
             if ("LOCKED".equalsIgnoreCase(tech.getStatus())) {
                 throw BaseException.badRequest("Không thể phân công cho KTV đang bị khóa tài khoản");
@@ -161,8 +169,7 @@ public class MaintenanceService {
 
     @Transactional
     public MaintenanceTicketResult completeTicket(Long ticketId, CompleteTicketCommand command) {
-        MaintenanceTicketEntity ticket = ticketRepository.findById(ticketId)
-                .orElseThrow(() -> BaseException.notFound("MaintenanceTicket", ticketId));
+        MaintenanceTicketEntity ticket = requireTicket(ticketId);
 
         if (MaintenanceStatus.COMPLETED.name().equalsIgnoreCase(ticket.getStatus())) {
             throw BaseException.badRequest("Phiếu bảo trì đã hoàn thành không thể mở lại");
@@ -267,8 +274,7 @@ public class MaintenanceService {
     }
     @Transactional
     public MaintenanceTicketResult cancelTicket(Long ticketId, String cancelReason) {
-        MaintenanceTicketEntity ticket = ticketRepository.findById(ticketId)
-                .orElseThrow(() -> BaseException.notFound("MaintenanceTicket", ticketId));
+        MaintenanceTicketEntity ticket = requireTicket(ticketId);
 
         String status = ticket.getStatus();
         if (!"OPEN".equalsIgnoreCase(status) && !"ASSIGNED".equalsIgnoreCase(status) && !"PROCESSING".equalsIgnoreCase(status)) {
@@ -284,8 +290,7 @@ public class MaintenanceService {
 
     @Transactional
     public MaintenanceTicketResult updateTicket(Long ticketId, UpdateTicketCommand command) {
-        MaintenanceTicketEntity ticket = ticketRepository.findById(ticketId)
-                .orElseThrow(() -> BaseException.notFound("MaintenanceTicket", ticketId));
+        MaintenanceTicketEntity ticket = requireTicket(ticketId);
 
         String status = ticket.getStatus();
         if ("COMPLETED".equalsIgnoreCase(status) || "CANCELLED".equalsIgnoreCase(status)) {
@@ -317,6 +322,7 @@ public class MaintenanceService {
 
     @Transactional(readOnly = true)
     public PageResponse<MaintenanceTicketResult> listForManager(Long motelId, Pageable pageable) {
+        roomAccessGuard.requireMotel(motelId);
         Page<Room> rooms = roomRepository.findByMotelId(motelId, Pageable.unpaged());
         List<Long> roomIds = rooms.getContent().stream().map(Room::getId).collect(Collectors.toList());
 
@@ -344,9 +350,27 @@ public class MaintenanceService {
 
     @Transactional(readOnly = true)
     public MaintenanceTicketResult getTicketDetail(Long ticketId) {
+        MaintenanceTicketEntity ticket = requireTicket(ticketId);
+        return toResult(ticket);
+    }
+
+    /**
+     * Residents reach only the tickets they reported, technicians only those assigned to them,
+     * managers those of rooms in their own workspace.
+     */
+    private MaintenanceTicketEntity requireTicket(Long ticketId) {
         MaintenanceTicketEntity ticket = ticketRepository.findById(ticketId)
                 .orElseThrow(() -> BaseException.notFound("MaintenanceTicket", ticketId));
-        return toResult(ticket);
+        String role = SecurityUtils.getCurrentRole();
+        if ("RESIDENT".equals(role) || "TECHNICIAN".equals(role)) {
+            UUID owner = "RESIDENT".equals(role) ? ticket.getReportedBy() : ticket.getAssignedTo();
+            if (!SecurityUtils.getCurrentUserId().equals(owner)) {
+                throw BaseException.notFound("MaintenanceTicket", ticketId);
+            }
+        } else {
+            roomAccessGuard.requireRoom(ticket.getRoomId());
+        }
+        return ticket;
     }
 
     private MaintenanceTicketResult toResult(MaintenanceTicketEntity ticket) {

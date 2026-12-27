@@ -7,6 +7,7 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -28,7 +29,10 @@ public class TenantContextFilter extends OncePerRequestFilter {
 		String tenantHeader = appProperties.tenant().headerName();
 		String tenantId = request.getHeader(tenantHeader);
 
-		if (tenantId != null && !tenantId.isBlank()) {
+		// Signed-in users always work in the tenant of their token (set by JwtAuthenticationFilter);
+		// the header comes from the client and must never replace it.
+		boolean signedIn = SecurityContextHolder.getContext().getAuthentication() != null;
+		if (!signedIn && tenantId != null && !tenantId.isBlank()) {
 			TenantContext.setCurrentTenantId(tenantId);
 		}
 

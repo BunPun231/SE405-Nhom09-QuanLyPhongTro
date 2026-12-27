@@ -20,6 +20,7 @@ class TenantMaintenanceScreen extends StatefulWidget {
 class _TenantMaintenanceScreenState extends State<TenantMaintenanceScreen> {
   List<MaintenanceTicketResult> _tickets = [];
   ContractResult? _contract; // hợp đồng đang hiệu lực -> xác định phòng báo sự cố
+  String _roomLabel = ContractService.roomLabel(null);
   bool _isLoading = true;
   String? _error;
 
@@ -53,10 +54,15 @@ class _TenantMaintenanceScreenState extends State<TenantMaintenanceScreen> {
       ]);
       final page = results[0] as dynamic;
       final contracts = results[1] as List<ContractResult>;
+      // Danh sách hợp đồng chỉ có mã phòng; lấy chi tiết để hiện đúng số phòng.
+      final roomLabel = contracts.isEmpty
+          ? ContractService.roomLabel(null)
+          : await ContractService.roomLabelOf(contracts.first.id);
       if (!mounted) return;
       setState(() {
         _tickets = List<MaintenanceTicketResult>.from(page.content);
         _contract = contracts.isNotEmpty ? contracts.first : null;
+        _roomLabel = roomLabel;
         _error = null;
         _isLoading = false;
       });
@@ -176,7 +182,7 @@ class _TenantMaintenanceScreenState extends State<TenantMaintenanceScreen> {
               children: [
                 const Text('Báo Cáo Sự Cố Mới', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 4),
-                Text('Phòng #${_contract!.roomId}', style: const TextStyle(fontSize: 12, color: AppColors.textSecondaryLight)),
+                Text(_roomLabel, style: const TextStyle(fontSize: 12, color: AppColors.textSecondaryLight)),
                 const SizedBox(height: 12),
                 MaintenanceErrorBanner(error),
                 DropdownButtonFormField<String>(

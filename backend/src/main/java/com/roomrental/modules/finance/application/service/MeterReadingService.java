@@ -13,7 +13,7 @@ import com.roomrental.modules.finance.domain.port.OcrResult;
 import com.roomrental.modules.finance.domain.repository.MeterReadingRepository;
 import com.roomrental.modules.room.domain.model.Room;
 import com.roomrental.modules.room.domain.model.RoomStatus;
-import com.roomrental.modules.room.domain.repository.RoomRepository;
+import com.roomrental.modules.room.application.service.RoomAccessGuard;
 import com.roomrental.modules.service.domain.model.RentalService;
 import com.roomrental.modules.service.domain.repository.RentalServiceRepository;
 import org.springframework.context.ApplicationEventPublisher;
@@ -39,7 +39,7 @@ public class MeterReadingService {
     private final OcrPort ocrPort;
     private final ApplicationEventPublisher eventPublisher;
     private final CloudinaryService cloudinaryService;
-    private final RoomRepository roomRepository;
+    private final RoomAccessGuard roomAccessGuard;
     private final RentalServiceRepository rentalServiceRepository;
 
     public MeterReadingService(
@@ -48,14 +48,14 @@ public class MeterReadingService {
             OcrPort ocrPort,
             ApplicationEventPublisher eventPublisher,
             CloudinaryService cloudinaryService,
-            RoomRepository roomRepository,
+            RoomAccessGuard roomAccessGuard,
             RentalServiceRepository rentalServiceRepository) {
         this.meterReadingRepository = meterReadingRepository;
         this.serviceUsageRepository = serviceUsageRepository;
         this.ocrPort = ocrPort;
         this.eventPublisher = eventPublisher;
         this.cloudinaryService = cloudinaryService;
-        this.roomRepository = roomRepository;
+        this.roomAccessGuard = roomAccessGuard;
         this.rentalServiceRepository = rentalServiceRepository;
     }
 
@@ -65,8 +65,7 @@ public class MeterReadingService {
         UUID actorId = SecurityUtils.getCurrentUserId();
         LocalDate billingMonth = normalizeBillingMonth(command.billingMonth());
 
-        Room room = roomRepository.findById(command.roomId())
-                .orElseThrow(() -> BaseException.notFound("Room", command.roomId()));
+        Room room = roomAccessGuard.requireRoom(command.roomId());
         if (room.getStatus() == RoomStatus.EMPTY || room.getStatus() == RoomStatus.OUT_OF_BUSINESS) {
             throw BaseException.badRequest("Không thể ghi chỉ số cho phòng trống hoặc ngừng kinh doanh");
         }
@@ -154,8 +153,7 @@ public class MeterReadingService {
 
     @Transactional(readOnly = true)
     public MeterReadingResult submitWithOcr(MeterReadingOcrCommand command) {
-        Room room = roomRepository.findById(command.roomId())
-                .orElseThrow(() -> BaseException.notFound("Room", command.roomId()));
+        Room room = roomAccessGuard.requireRoom(command.roomId());
         if (room.getStatus() == RoomStatus.EMPTY || room.getStatus() == RoomStatus.OUT_OF_BUSINESS) {
             throw BaseException.badRequest("Không thể ghi chỉ số cho phòng trống hoặc ngừng kinh doanh");
         }
@@ -268,6 +266,7 @@ public class MeterReadingService {
 
     @Transactional(readOnly = true)
     public List<MeterReadingResult> getHistory(Long roomId) {
+        roomAccessGuard.requireRoom(roomId);
         UUID tenantId = SecurityUtils.requireTenantId();
         return meterReadingRepository.findByRoomIdAndTenantId(roomId, tenantId).stream()
             .filter(r -> r.getStatus() == MeterReadingStatus.APPROVED)
@@ -288,7 +287,7 @@ public class MeterReadingService {
     /** UC70: old reading the system will use for the next submission (pre-filled on the form). */
     @Transactional(readOnly = true)
     public BigDecimal getCurrentOldReading(Long roomId, Long serviceId) {
-        SecurityUtils.requireTenantId();
+        roomAccessGuard.requireRoom(roomId);
         return resolveOldReading(resolveActiveServiceUsageId(roomId, serviceId));
     }
 

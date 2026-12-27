@@ -14,6 +14,7 @@ import { useToast } from "@/components/ui/Toast";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 
 const ROOM_STATUS_LABEL: Record<string, string> = {
+  EMPTY: "Trống",
   AVAILABLE: "Trống",
   RENTED: "Đang thuê",
   DEPOSITED: "Đặt cọc",
@@ -22,6 +23,7 @@ const ROOM_STATUS_LABEL: Record<string, string> = {
 };
 
 const ROOM_STATUS_COLOR: Record<string, string> = {
+  EMPTY: "bg-emerald-100 text-emerald-800 border-emerald-300",
   AVAILABLE: "bg-emerald-100 text-emerald-800 border-emerald-300",
   RENTED: "bg-blue-200 text-blue-800 border-blue-400",
   DEPOSITED: "bg-violet-100 text-violet-700 border-violet-200",
@@ -31,6 +33,7 @@ const ROOM_STATUS_COLOR: Record<string, string> = {
 
 // Full-card tint by status for at-a-glance recognition
 const ROOM_CARD_STYLE: Record<string, string> = {
+  EMPTY: "bg-emerald-50 border-emerald-300 hover:border-emerald-500",
   AVAILABLE: "bg-emerald-50 border-emerald-300 hover:border-emerald-500",
   RENTED: "bg-blue-50 border-blue-300 hover:border-blue-500",
   DEPOSITED: "bg-violet-50 border-violet-300 hover:border-violet-500",
@@ -39,6 +42,7 @@ const ROOM_CARD_STYLE: Record<string, string> = {
 };
 
 const ROOM_CARD_ACCENT: Record<string, string> = {
+  EMPTY: "text-emerald-700",
   AVAILABLE: "text-emerald-700",
   RENTED: "text-blue-700",
   DEPOSITED: "text-violet-700",
