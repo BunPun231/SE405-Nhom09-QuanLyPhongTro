@@ -3,6 +3,7 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/services/motel_service.dart';
 import '../../../core/services/technician_service.dart';
 import '../../widgets/maintenance_widgets.dart';
+import '../../widgets/online_only.dart';
 
 /// Quản lý kỹ thuật viên (UC56–62): danh sách, thêm, khóa, reset mật khẩu.
 class ManagerTechniciansScreen extends StatefulWidget {
@@ -303,12 +304,12 @@ class _ManagerTechniciansScreenState extends State<ManagerTechniciansScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      floatingActionButton: FloatingActionButton.extended(
+      floatingActionButton: OnlineOnly(child: FloatingActionButton.extended(
         onPressed: _showCreateSheet,
         backgroundColor: AppColors.primary,
         icon: const Icon(Icons.person_add_alt_1_rounded, color: Colors.white),
         label: const Text('Thêm KTV', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-      ),
+      )),
       body: RefreshIndicator(
         onRefresh: () => _load(showLoading: false),
         child: _isLoading
@@ -396,7 +397,7 @@ class _ManagerTechniciansScreenState extends State<ManagerTechniciansScreen> {
                 decoration: BoxDecoration(color: statusColor.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(12)),
                 child: Text(statusText, style: TextStyle(color: statusColor, fontSize: 10, fontWeight: FontWeight.bold)),
               ),
-              PopupMenuButton<String>(
+              OnlineOnly(child: PopupMenuButton<String>(
                 icon: const Icon(Icons.more_vert_rounded, size: 20, color: AppColors.textSecondaryLight),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                 onSelected: (v) => v == 'lock' ? _lock(t) : _resetPassword(t),
@@ -404,7 +405,7 @@ class _ManagerTechniciansScreenState extends State<ManagerTechniciansScreen> {
                   const PopupMenuItem(value: 'reset', child: Text('Reset mật khẩu')),
                   if (!locked) const PopupMenuItem(value: 'lock', child: Text('Khóa tài khoản', style: TextStyle(color: AppColors.danger))),
                 ],
-              ),
+              )),
             ]),
             if (t.expertise.isNotEmpty) ...[
               const SizedBox(height: 12),

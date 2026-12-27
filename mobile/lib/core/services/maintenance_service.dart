@@ -158,6 +158,7 @@ class MaintenanceService {
     List<XFile> photos = const [],
     List<http.MultipartFile>? files, // ảnh đã đọc sẵn, thay cho [photos]
     String? clientRequestId,
+    String? performedAt, // giờ người dùng thao tác trên máy
   }) async {
     final data = await ApiClient.postMultipart(
       '/api/maintenance/tickets',
@@ -167,6 +168,7 @@ class MaintenanceService {
         'description': description,
         'priority': priority,
         if (clientRequestId != null) 'clientRequestId': clientRequestId,
+        if (performedAt != null) 'performedAt': performedAt,
       },
       files: files ?? await _toMultipart(photos),
     );
@@ -205,6 +207,9 @@ class MaintenanceService {
     int? usedDeviceId,
     int? usedQuantity,
     List<XFile> photos = const [],
+    List<http.MultipartFile>? files, // ảnh đã đọc sẵn, thay cho [photos]
+    String? clientRequestId,
+    String? performedAt,
   }) async {
     final data = await ApiClient.postMultipart(
       '/api/maintenance/tickets/$ticketId/complete',
@@ -212,8 +217,10 @@ class MaintenanceService {
         if (note != null && note.isNotEmpty) 'note': note,
         if (usedDeviceId != null) 'usedDeviceId': usedDeviceId.toString(),
         if (usedDeviceId != null) 'usedQuantity': (usedQuantity ?? 1).toString(),
+        if (clientRequestId != null) 'clientRequestId': clientRequestId,
+        if (performedAt != null) 'performedAt': performedAt,
       },
-      files: await _toMultipart(photos),
+      files: files ?? await _toMultipart(photos),
     );
     return _ticket(data);
   }

@@ -6,6 +6,7 @@ import '../../widgets/invoice_detail_sheet.dart';
 import '../../widgets/viet_qr_payment_sheet.dart';
 import '../manager/invoices/invoice_widgets.dart';
 import 'invoices/tenant_transactions_screen.dart';
+import '../../widgets/online_only.dart';
 
 /// Module IX – Hóa đơn (Khách thuê): UC74 danh sách hóa đơn của mình, UC75 chi tiết + VietQR,
 /// UC79 lịch sử thanh toán. Máy chủ chỉ trả hóa đơn của chính khách thuê (BR74.2).
@@ -302,12 +303,12 @@ class _TenantInvoicesScreenState extends State<TenantInvoicesScreen> {
                 ),
                 if (inv.isUnpaid && inv.remainingAmount > 0) ...[
                   const SizedBox(height: 12),
-                  ElevatedButton.icon(
+                  OnlineOnly(child: ElevatedButton.icon(
                     style: InvoiceButtonStyles.confirm(),
                     onPressed: () => _openPayment(inv),
                     icon: const Icon(Icons.qr_code_2_rounded, size: 20),
                     label: Text('Thanh toán ${formatVnd(inv.remainingAmount)}'),
-                  ),
+                  )),
                 ],
               ],
             ),

@@ -3,6 +3,7 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/services/motel_service.dart';
 import '../../../core/services/service_service.dart';
 import '../../widgets/tap_area.dart';
+import '../../widgets/online_only.dart';
 
 class ManagerServicesScreen extends StatefulWidget {
   const ManagerServicesScreen({Key? key}) : super(key: key);
@@ -70,12 +71,12 @@ class _ManagerServicesScreenState extends State<ManagerServicesScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
-      floatingActionButton: FloatingActionButton(
+      floatingActionButton: OnlineOnly(child: FloatingActionButton(
         onPressed: () => _showServiceFormSheet(),
         backgroundColor: AppColors.primary,
         elevation: 2,
         child: const Icon(Icons.add_rounded, color: Colors.white),
-      ),
+      )),
       body: Column(
         children: [
           // Motel Selector bar
@@ -288,24 +289,24 @@ class _ManagerServicesScreenState extends State<ManagerServicesScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                TextButton.icon(
+                OnlineOnly(child: TextButton.icon(
                   onPressed: () => _showAssignRoomsSheet(s),
                   icon: const Icon(Icons.meeting_room_outlined, size: 14),
                   label: const Text('Áp dụng phòng', style: TextStyle(fontSize: 12)),
                   style: TextButton.styleFrom(foregroundColor: AppColors.primary),
-                ),
-                TextButton.icon(
+                )),
+                OnlineOnly(child: TextButton.icon(
                   onPressed: () => _showServiceFormSheet(editing: s),
                   icon: const Icon(Icons.edit_outlined, size: 14),
                   label: const Text('Sửa', style: TextStyle(fontSize: 12)),
                   style: TextButton.styleFrom(foregroundColor: AppColors.textSecondaryLight),
-                ),
-                TextButton.icon(
+                )),
+                OnlineOnly(child: TextButton.icon(
                   onPressed: () => _deleteService(s),
                   icon: const Icon(Icons.delete_outline_rounded, size: 14),
                   label: const Text('Xóa', style: TextStyle(fontSize: 12)),
                   style: TextButton.styleFrom(foregroundColor: AppColors.danger),
-                ),
+                )),
               ],
             ),
           ],

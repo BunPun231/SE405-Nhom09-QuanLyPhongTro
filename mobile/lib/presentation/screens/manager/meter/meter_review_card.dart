@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/meter_reading_service.dart';
 import '../../tenant/meter/meter_widgets.dart';
+import '../../../widgets/online_only.dart';
 
 /// Một ô phòng × dịch vụ của kỳ đang xem.
 class MeterReviewEntry {
@@ -191,7 +192,7 @@ class MeterReviewCard extends StatelessWidget {
     return Row(
       children: [
         Expanded(
-          child: OutlinedButton.icon(
+          child: OnlineOnly(child: OutlinedButton.icon(
             onPressed: busy ? null : onReject,
             icon: const Icon(Icons.close_rounded, size: 18),
             label: const Text('Từ chối'),
@@ -202,11 +203,11 @@ class MeterReviewCard extends StatelessWidget {
               textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
               shape: shape,
             ),
-          ),
+          )),
         ),
         const SizedBox(width: 10),
         Expanded(
-          child: FilledButton.icon(
+          child: OnlineOnly(child: FilledButton.icon(
             onPressed: busy ? null : onApprove,
             icon: busy
                 ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
@@ -218,7 +219,7 @@ class MeterReviewCard extends StatelessWidget {
               textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
               shape: shape,
             ),
-          ),
+          )),
         ),
       ],
     );

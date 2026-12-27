@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 
 import '../network/api_client.dart';
+import 'gate_scans.dart';
 import 'offline_cache.dart';
 import 'outbox_store.dart';
 
@@ -131,14 +132,16 @@ class Outbox {
     required String title,
     required Map<String, dynamic> payload,
     List<OutboxFile> files = const [],
+    // Chủ của mục khi không phải tài khoản đang đăng nhập (máy quét cổng hết phiên).
+    ({String userId, String? tenantId})? owner,
   }) async {
     final store = _store;
-    final userId = ApiClient.userId;
+    final userId = owner?.userId ?? ApiClient.userId;
     if (store == null || userId == null) throw StateError('Chưa dùng được hàng đợi');
     final item = OutboxItem(
       id: id ?? newOutboxId(),
       userId: userId,
-      tenantId: ApiClient.tenantId,
+      tenantId: owner != null ? owner.tenantId : ApiClient.tenantId,
       kind: kind,
       dedupeKey: dedupeKey,
       title: title,
@@ -220,6 +223,8 @@ class Outbox {
         ApiClient.tenantId == tenantId;
 
     var sentCount = 0;
+    // Lượt quét cổng gửi âm thầm, không báo "Đã gửi".
+    var silentCount = 0;
     try {
       // Chạy ngầm: tự nó không bật, không tắt banner.
       return await OfflineQuiet().run(() async {
@@ -232,7 +237,10 @@ class Outbox {
         var pending = false;
         for (final item in queue) {
           final outcome = await runForKey(item.dedupeKey, () => _send(store, item.id, sameSession));
-          if (outcome == _Outcome.sent) sentCount++;
+          if (outcome == _Outcome.sent) {
+            sentCount++;
+            if (item.kind == GateScans.kind) silentCount++;
+          }
           if (outcome == _Outcome.pending) pending = true;
           if (outcome == _Outcome.noNetwork) return FlushResult.retryLater;
           if (outcome == _Outcome.noSession) return FlushResult.idle;
@@ -244,10 +252,8 @@ class Outbox {
       return FlushResult.retryLater;
     } finally {
       flushing.value = false;
-      if (sentCount > 0) {
-        OfflineStatus.backOnline();
-        _flushed.add(sentCount);
-      }
+      if (sentCount > 0) OfflineStatus.backOnline();
+      if (sentCount > silentCount) _flushed.add(sentCount - silentCount);
     }
   }
 

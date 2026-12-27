@@ -1,14 +1,20 @@
+import 'dart:async';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:camera/camera.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 import 'package:intl/intl.dart';
+import '../../../core/network/api_client.dart';
+import '../../../core/offline/gate_scans.dart';
 import '../../../core/services/face_detector_service.dart';
 import '../../../core/services/face_recognition_service.dart';
 
 class GateAccessScanScreen extends StatefulWidget {
   final bool kioskMode;
-  const GateAccessScanScreen({super.key, this.kioskMode = false});
+
+  /// Có thì hiện dải nhắc đăng nhập lại khi phiên đã hết hạn.
+  final VoidCallback? onSignInAgain;
+  const GateAccessScanScreen({super.key, this.kioskMode = false, this.onSignInAgain});
   @override
   State<GateAccessScanScreen> createState() => _GateAccessScanScreenState();
 }
@@ -30,11 +36,25 @@ class _GateAccessScanScreenState extends State<GateAccessScanScreen>
   bool _isRecognizing = false;
   DateTime _lastRecognizedAt = DateTime.fromMillisecondsSinceEpoch(0);
 
+  /// Thử lại việc tải khuôn mặt định kỳ (mất mạng thì vẫn dùng bản đã lưu).
+  static const _faceRefreshEvery = Duration(seconds: 60);
+  Timer? _faceRefresh;
+
+  void _startFaceRefresh() {
+    _faceRefresh?.cancel();
+    _faceRefresh = Timer.periodic(
+      _faceRefreshEvery,
+      (_) => FaceRecognitionService.getRegisteredFaces(forceRefresh: true),
+    );
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _setupCamera();
+    unawaited(GateScans.rememberOwner());
+    _startFaceRefresh();
     FaceRecognitionService.initialize().then((_) {
       if (!mounted) return;
       FaceRecognitionService.preloadFaces();
@@ -46,9 +66,11 @@ class _GateAccessScanScreenState extends State<GateAccessScanScreen>
     if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
+      _faceRefresh?.cancel();
       _teardownCamera();
     } else if (state == AppLifecycleState.resumed) {
       _setupCamera();
+      _startFaceRefresh();
       FaceRecognitionService.getRegisteredFaces(forceRefresh: true);
     }
   }
@@ -221,6 +243,14 @@ class _GateAccessScanScreenState extends State<GateAccessScanScreen>
                   );
                   final match = await FaceRecognitionService.recognizeFace(embedding);
                   results.add(_FaceResult(face, match));
+                  if (match != null) {
+                    // Không chờ: ghi nhật ký không được làm chậm vòng quét.
+                    unawaited(GateScans.record(
+                      userId: match['userId'] as String,
+                      userName: match['name'] as String,
+                      similarity: match['similarity'] as double,
+                    ));
+                  }
                 }
                 if (mounted) {
                   setState(() {
@@ -283,6 +313,7 @@ class _GateAccessScanScreenState extends State<GateAccessScanScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _faceRefresh?.cancel();
     // Fire-and-forget teardown; super.dispose() must be synchronous.
     _teardownCamera();
     super.dispose();
@@ -364,6 +395,32 @@ class _GateAccessScanScreenState extends State<GateAccessScanScreen>
                 ),
               ),
             ),
+            if (widget.onSignInAgain != null)
+              Positioned(
+                bottom: 72,
+                left: 20,
+                right: 20,
+                child: ValueListenableBuilder<bool>(
+                  valueListenable: ApiClient.sessionExpired,
+                  builder: (context, expired, _) => expired
+                      ? Material(
+                          color: Colors.black54,
+                          borderRadius: BorderRadius.circular(8),
+                          child: InkWell(
+                            onTap: widget.onSignInAgain,
+                            child: const Padding(
+                              padding: EdgeInsets.all(14),
+                              child: Text(
+                                'Phiên đăng nhập đã hết hạn. Chạm để đăng nhập lại.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: Colors.amberAccent, fontSize: 13),
+                              ),
+                            ),
+                          ),
+                        )
+                      : const SizedBox.shrink(),
+                ),
+              ),
             if (widget.kioskMode)
               Positioned(
                 bottom: 20,

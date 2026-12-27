@@ -73,13 +73,17 @@ class OnboardingStatusResult {
 
 class AuthService {
   /// UC02: Login — POST /api/public/auth/login
-  static Future<AuthResponse> login(String identity, String password) async {
+  /// Có [roles] thì tài khoản khác vai trò bị từ chối trước khi lưu phiên.
+  static Future<AuthResponse> login(String identity, String password, {Set<String>? roles}) async {
     // Backend trả về { data: AuthResponse } — ApiClient tự extract 'data'
     final data = await ApiClient.post('/api/public/auth/login', body: {
       'identity': identity,
       'password': password,
     });
     final authRes = AuthResponse.fromJson(data as Map<String, dynamic>);
+    if (roles != null && !roles.contains(authRes.role.toUpperCase())) {
+      throw const ApiException('Chỉ tài khoản quản lý mới dùng được máy quét cổng.');
+    }
     // Lưu session (giống authStore.login)
     await ApiClient.setSession(
       accessToken: authRes.accessToken,

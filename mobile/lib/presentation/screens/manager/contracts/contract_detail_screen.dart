@@ -8,6 +8,7 @@ import '../../../../core/utils/media_helper.dart';
 import 'contract_action_sheets.dart';
 import 'contract_ui.dart';
 import 'settlement_wizard.dart';
+import '../../../widgets/online_only.dart';
 
 /// UC65 – Chi tiết hợp đồng (Quản lý và Khách thuê). Quản lý có thêm các thao tác
 /// UC66 (điều chỉnh), UC67 (hủy), UC68 (PDF), UC69 (thu cọc), UC80 (tất toán).
@@ -240,7 +241,7 @@ class _ContractDetailScreenState extends State<ContractDetailScreen> {
 
   Widget _actionButton(IconData icon, String label, {required VoidCallback onTap, bool confirm = false, bool danger = false}) {
     if (confirm) {
-      return ElevatedButton.icon(
+      return OnlineOnly(child: ElevatedButton.icon(
         onPressed: _busy ? null : onTap,
         icon: Icon(icon, size: 18),
         label: Text(label),
@@ -249,14 +250,14 @@ class _ContractDetailScreenState extends State<ContractDetailScreen> {
           foregroundColor: Colors.white,
           minimumSize: const Size(0, 48),
         ),
-      );
+      ));
     }
-    return OutlinedButton.icon(
+    return OnlineOnly(child: OutlinedButton.icon(
       onPressed: _busy ? null : onTap,
       icon: Icon(icon, size: 18, color: danger ? ContractTokens.redText : AppColors.primary),
       label: Text(label, style: TextStyle(color: danger ? ContractTokens.redText : AppColors.textPrimaryLight)),
       style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
-    );
+    ));
   }
 
   Widget _terms(ContractDetailResult c) {
@@ -347,11 +348,11 @@ class _ContractDetailScreenState extends State<ContractDetailScreen> {
       title: 'Tệp đính kèm (${files.length})',
       icon: Icons.attach_file_rounded,
       trailing: widget.isManager
-          ? IconButton(
+          ? OnlineOnly(child: IconButton(
               tooltip: 'Đính kèm bản scan',
               onPressed: _busy ? null : _attach,
               icon: const Icon(Icons.add_photo_alternate_outlined, color: AppColors.primary),
-            )
+            ))
           : null,
       child: files.isEmpty
           ? const Text('Chưa có tệp đính kèm.', style: TextStyle(fontSize: 13, color: AppColors.textSecondaryLight))

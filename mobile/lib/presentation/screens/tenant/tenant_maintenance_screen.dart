@@ -9,6 +9,7 @@ import '../../../core/services/contract_service.dart';
 import '../../../core/services/maintenance_service.dart';
 import '../../widgets/maintenance_widgets.dart';
 import '../../widgets/outbox_list.dart';
+import '../../widgets/online_only.dart';
 
 class TenantMaintenanceScreen extends StatefulWidget {
   const TenantMaintenanceScreen({Key? key}) : super(key: key);
@@ -147,10 +148,10 @@ class _TenantMaintenanceScreenState extends State<TenantMaintenanceScreen> {
                             onTap: () => showMaintenanceTicketDetail(context, t),
                             actions: [
                               if (t.isOpen)
-                                OutlinedButton(
+                                OnlineOnly(child: OutlinedButton(
                                   onPressed: () => _cancelTicket(t),
                                   child: const Text('Hủy phiếu'),
-                                ),
+                                )),
                             ],
                           )),
                       const SizedBox(height: 80),

@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import '../../core/offline/offline_cache.dart';
 import '../../core/offline/offline_prefetch.dart';
+import '../../core/offline/offline_sync.dart';
 import '../../core/offline/outbox.dart';
 import '../../core/offline/outbox_runner.dart';
 import '../../core/models/app_models.dart';
@@ -75,7 +75,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   /// Chưa có API thông báo cho app: để trống, không hiển thị dữ liệu mẫu.
   final List<NotificationItem> _notifications = [];
 
-  bool _wasOffline = OfflineStatus.savedAt.value != null;
+  /// Tải sẵn định kỳ và dò mạng khi đang offline.
+  late final _offlineSync = OfflineSync(widget.initialRole);
 
   /// Gửi các mục lưu lúc mất mạng.
   final _outboxRunner = OutboxRunner();
@@ -85,16 +86,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   String? _userId;
   String? _tenantId;
 
-  /// Banner vừa tắt (có mạng lại): tải sẵn lần nữa.
-  void _onOfflineStatusChanged() {
-    final offline = OfflineStatus.savedAt.value != null;
-    if (_wasOffline && !offline) OfflinePrefetch.run(widget.initialRole);
-    _wasOffline = offline;
-  }
-
   @override
   void dispose() {
-    OfflineStatus.savedAt.removeListener(_onOfflineStatusChanged);
+    _offlineSync.dispose();
     _flushedSub?.cancel();
     _outboxRunner.dispose();
     super.dispose();
@@ -105,7 +99,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     super.initState();
     _currentRole = widget.initialRole;
     UserSession.displayName.value = widget.userName;
-    OfflineStatus.savedAt.addListener(_onOfflineStatusChanged);
+    _offlineSync.start();
     // Đang có mạng thì tải sẵn các danh sách chính để xem được khi mất mạng.
     WidgetsBinding.instance.addPostFrameCallback((_) => OfflinePrefetch.run(widget.initialRole));
     _currentPage = _defaultPageForRole(widget.initialRole);
@@ -142,6 +136,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       userId: signedIn ? ApiClient.userId : _userId,
       tenantId: signedIn ? ApiClient.tenantId : _tenantId,
     );
+    // Hỏi trước khi xóa phiên: người dùng có thể muốn đợi gửi xong.
+    if (queued > 0 && (!mounted || !await _confirmLogout(queued))) return;
     await ApiClient.logout();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('user_role');
@@ -154,6 +150,23 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     if (queued > 0) {
       messenger.showSnackBar(SnackBar(content: Text('Còn $queued mục chưa gửi, sẽ gửi khi bạn đăng nhập lại.')));
     }
+  }
+
+  Future<bool> _confirmLogout(int queued) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text('Còn $queued mục chưa gửi'),
+        content: const Text(
+            'Các mục này vẫn nằm trên điện thoại và sẽ được gửi khi bạn đăng nhập lại đúng tài khoản này.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Ở lại')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Vẫn đăng xuất')),
+        ],
+      ),
+    );
+    return ok == true;
   }
 
   void _navigateTo(String page) {

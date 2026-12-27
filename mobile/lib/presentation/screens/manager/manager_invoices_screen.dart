@@ -8,6 +8,7 @@ import 'invoices/invoice_generate_sheet.dart';
 import 'invoices/invoice_widgets.dart';
 import 'invoices/manual_payment_sheet.dart';
 import 'invoices/transaction_history_screen.dart';
+import '../../widgets/online_only.dart';
 
 /// Module IX – Hóa đơn (Quản lý): UC73 tạo hóa đơn, UC74 danh sách & lọc, UC75 chi tiết,
 /// UC76 hủy & tái cấp, UC77 xóa, UC78 ghi nhận thu tiền / đối soát, UC79 lịch sử giao dịch.
@@ -160,7 +161,7 @@ class _ManagerInvoicesScreenState extends State<ManagerInvoicesScreen> {
     final visible = filterInvoices(_invoices, query: _searchCtrl.text);
     return Scaffold(
       backgroundColor: InvoiceTones.paper,
-      floatingActionButton: FloatingActionButton.extended(
+      floatingActionButton: OnlineOnly(child: FloatingActionButton.extended(
         heroTag: 'manager-invoices-generate',
         onPressed: _openGenerate,
         backgroundColor: AppColors.primary,
@@ -168,7 +169,7 @@ class _ManagerInvoicesScreenState extends State<ManagerInvoicesScreen> {
         elevation: 2,
         icon: const Icon(Icons.add_rounded),
         label: const Text('Tạo hóa đơn', style: TextStyle(fontWeight: FontWeight.w700)),
-      ),
+      )),
       body: RefreshIndicator(
         onRefresh: _loadInvoices,
         color: AppColors.primary,
@@ -464,12 +465,12 @@ class _ManagerInvoicesScreenState extends State<ManagerInvoicesScreen> {
                   const SizedBox(height: 12),
                   Align(
                     alignment: Alignment.centerRight,
-                    child: ElevatedButton.icon(
+                    child: OnlineOnly(child: ElevatedButton.icon(
                       style: InvoiceButtonStyles.confirm(),
                       onPressed: () => _recordPayment(inv),
                       icon: const Icon(Icons.payments_rounded, size: 18),
                       label: const Text('Ghi nhận đã thu'),
-                    ),
+                    )),
                   ),
                 ],
               ],

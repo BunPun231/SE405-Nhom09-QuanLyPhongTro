@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 
 import '../../../../core/constants/app_colors.dart';
-import '../../../../core/network/api_client.dart';
 import '../../../../core/services/face_recognition_service.dart';
 import '../../../../core/services/resident_service.dart';
 import '../../tenant/face_register_screen.dart';
 import 'tenant_form_screen.dart';
 import 'tenant_ui.dart';
+import '../../../widgets/online_only.dart';
 
 /// UC51: chi tiết hồ sơ khách thuê dạng tab (Hồ sơ, Hợp đồng, Thanh toán, Lịch sử).
 /// [readOnly] = true khi mở từ lịch sử khách đã trả phòng (UC52, chỉ xem).
@@ -106,8 +106,6 @@ class _TenantDetailScreenState extends State<TenantDetailScreen> {
     );
     if (confirm != true || !mounted) return;
     try {
-      // Gọi máy chủ trước để báo lỗi nếu chưa xóa được (deleteFace bỏ qua lỗi máy chủ).
-      await ApiClient.deleteFaceVector(userId);
       await FaceRecognitionService.deleteFace(userId);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -204,11 +202,11 @@ class _TenantDetailScreenState extends State<TenantDetailScreen> {
             elevation: 0,
             actions: [
               if (canEdit)
-                IconButton(
+                OnlineOnly(child: IconButton(
                   tooltip: 'Sửa hồ sơ',
                   onPressed: _edit,
                   icon: const Icon(Icons.edit_outlined),
-                ),
+                )),
               IconButton(
                 tooltip: 'Tải lại',
                 onPressed: _loading ? null : _load,
@@ -363,7 +361,7 @@ class _TenantDetailScreenState extends State<TenantDetailScreen> {
           ),
           if (!widget.readOnly && p.active) ...[
             const SizedBox(height: 16),
-            ElevatedButton.icon(
+            OnlineOnly(child: ElevatedButton.icon(
               onPressed: _edit,
               icon: const Icon(Icons.edit_outlined),
               label: const Text('Sửa thông tin liên hệ'),
@@ -375,9 +373,9 @@ class _TenantDetailScreenState extends State<TenantDetailScreen> {
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                 textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
               ),
-            ),
+            )),
             const SizedBox(height: 10),
-            OutlinedButton.icon(
+            OnlineOnly(child: OutlinedButton.icon(
               onPressed: () => Navigator.of(context).push(MaterialPageRoute(
                 builder: (_) => FaceRegisterScreen(userId: p.userId, userName: p.fullName),
               )),
@@ -387,9 +385,9 @@ class _TenantDetailScreenState extends State<TenantDetailScreen> {
                 minimumSize: const Size.fromHeight(52),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
               ),
-            ),
+            )),
             const SizedBox(height: 6),
-            TextButton.icon(
+            OnlineOnly(child: TextButton.icon(
               onPressed: () => _deleteFace(p.userId, p.fullName),
               icon: const Icon(Icons.no_accounts_rounded),
               label: const Text('Xóa dữ liệu khuôn mặt'),
@@ -397,7 +395,7 @@ class _TenantDetailScreenState extends State<TenantDetailScreen> {
                 foregroundColor: AppColors.danger,
                 minimumSize: const Size.fromHeight(48),
               ),
-            ),
+            )),
             const SizedBox(height: 20),
             _deactivateSection(d),
           ],
@@ -460,7 +458,7 @@ class _TenantDetailScreenState extends State<TenantDetailScreen> {
             ),
           ),
           const SizedBox(height: 12),
-          OutlinedButton.icon(
+          OnlineOnly(child: OutlinedButton.icon(
             onPressed: d.canDeactivate && !_deactivating ? _deactivate : null,
             icon: _deactivating
                 ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
@@ -472,7 +470,7 @@ class _TenantDetailScreenState extends State<TenantDetailScreen> {
               minimumSize: const Size.fromHeight(52),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
             ),
-          ),
+          )),
         ],
       ),
     );

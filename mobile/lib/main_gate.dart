@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'core/network/api_client.dart';
 import 'core/services/face_recognition_service.dart';
-import 'presentation/screens/manager/gate_access_scan_screen.dart';
+import 'presentation/screens/manager/gate_kiosk.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -14,10 +15,12 @@ void main() async {
   // Hide status bar for fullscreen kiosk mode
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
   
+  // Phiên đăng nhập, hàng đợi lượt quét
+  await ApiClient.init();
+
   // Initialize face recognition service
   await FaceRecognitionService.initialize();
   await FaceRecognitionService.clearLegacyEmbeddings();
-  await FaceRecognitionService.preloadFaces();
   
   runApp(const GateKioskApp());
 }
@@ -39,7 +42,7 @@ class GateKioskApp extends StatelessWidget {
           foregroundColor: Colors.white,
         ),
       ),
-      home: const GateAccessScanScreen(kioskMode: true),
+      home: const GateKiosk(),
     );
   }
 }

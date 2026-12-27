@@ -13,6 +13,7 @@ import '../tenant/meter/meter_history_view.dart';
 import '../tenant/meter/meter_submit_screen.dart';
 import '../tenant/meter/meter_widgets.dart';
 import 'meter/meter_review_card.dart';
+import '../../widgets/online_only.dart';
 
 const _meteredTypes = ['METERED', 'TIERED', 'PER_QUANTITY', 'PER_INDEX'];
 const _idleRoomStatuses = ['EMPTY', 'AVAILABLE', 'OUT_OF_BUSINESS'];
@@ -497,7 +498,7 @@ class _ManagerUtilityReadingScreenState extends State<ManagerUtilityReadingScree
           if (pending.isNotEmpty && (_filter == MeterStatus.pending || _filter == 'ALL')) ...[
             SizedBox(
               width: double.infinity,
-              child: FilledButton.icon(
+              child: OnlineOnly(child: FilledButton.icon(
                 onPressed: eligible.isEmpty || _bulkBusy ? null : () => _bulkApprove(eligible, flagged),
                 icon: _bulkBusy
                     ? const SizedBox(
@@ -510,7 +511,7 @@ class _ManagerUtilityReadingScreenState extends State<ManagerUtilityReadingScree
                   textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                 ),
-              ),
+              )),
             ),
             if (flagged > 0) ...[
               const SizedBox(height: 8),

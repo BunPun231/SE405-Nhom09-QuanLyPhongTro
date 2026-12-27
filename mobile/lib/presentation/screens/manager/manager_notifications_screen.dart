@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../widgets/online_only.dart';
 
 class ManagerNotificationsScreen extends StatefulWidget {
   const ManagerNotificationsScreen({Key? key}) : super(key: key);
@@ -36,12 +37,12 @@ class _ManagerNotificationsScreenState extends State<ManagerNotificationsScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      floatingActionButton: FloatingActionButton.extended(
+      floatingActionButton: OnlineOnly(child: FloatingActionButton.extended(
         onPressed: _showSendNotificationSheet,
         backgroundColor: AppColors.primary,
         icon: const Icon(Icons.send_rounded, color: Colors.white),
         label: const Text('Gửi Thông Báo', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-      ),
+      )),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
