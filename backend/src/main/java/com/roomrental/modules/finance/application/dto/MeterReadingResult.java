@@ -18,6 +18,7 @@ public record MeterReadingResult(
     Double ocrConfidence,
     OffsetDateTime createdAt,
     OffsetDateTime updatedAt,
-    String rejectReason
+    String rejectReason,
+    OffsetDateTime performedAt
 ) {}
 

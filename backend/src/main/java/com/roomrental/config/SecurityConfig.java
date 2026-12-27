@@ -46,8 +46,6 @@ public class SecurityConfig {
 								"/swagger-ui.html",
 								"/api/public/**",
 								"/api/public/auth/**",
-								"/api/faces/**",
-								"/api/faces",
 								"/api/v1/auth/forgot-password",
 								"/api/v1/auth/verify-otp",
 								"/api/v1/auth/reset-password",
@@ -68,7 +66,7 @@ public class SecurityConfig {
 		configuration.setAllowedOriginPatterns(List.of("*"));
 		configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
 		configuration.setAllowedHeaders(List.of("*"));
-		configuration.setExposedHeaders(List.of("*"));
+		configuration.setExposedHeaders(List.of("*", "ETag"));
 		configuration.setAllowCredentials(true);
 		UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
 		source.registerCorsConfiguration("/**", configuration);

@@ -54,6 +54,7 @@ public interface InvoiceJpaRepository extends JpaRepository<InvoiceEntity, Long>
                                                    Pageable pageable);
     
     boolean existsByContractIdAndBillingMonthAndIsDeletedFalse(Long contractId, LocalDate billingMonth);
+    boolean existsByRoomIdAndBillingMonthAndInvoiceTypeAndStatusNotAndIsDeletedFalse(Long roomId, LocalDate billingMonth, com.roomrental.modules.finance.domain.model.Invoice.InvoiceType invoiceType, com.roomrental.modules.finance.domain.model.Invoice.InvoiceStatus status);
     boolean existsByContractIdAndStatusAndBillingMonthLessThanEqual(Long contractId, com.roomrental.modules.finance.domain.model.Invoice.InvoiceStatus status, LocalDate billingMonth);
 
     
