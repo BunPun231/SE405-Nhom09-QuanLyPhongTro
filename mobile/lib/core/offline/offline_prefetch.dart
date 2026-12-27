@@ -21,7 +21,7 @@ class OfflinePrefetch {
 
   /// Số khu trọ tối đa được tải sẵn, để không gửi quá nhiều request lúc mở app.
   static const maxMotels = 5;
-  static const minInterval = Duration(minutes: 10);
+  static const minInterval = Duration(minutes: 5);
 
   /// Lần gần nhất tải sẵn trọn vẹn, và phiên của lần đó.
   static DateTime? _lastRun;
@@ -30,13 +30,14 @@ class OfflinePrefetch {
   /// Phiên đang được tải sẵn, null nếu không có lượt nào đang chạy.
   static int? _runningSession;
 
-  static Future<void> run(UserRole role) async {
+  /// [force] (hẹn giờ định kỳ) thì bỏ qua [minInterval].
+  static Future<void> run(UserRole role, {bool force = false}) async {
     if (kIsWeb || !OfflineCache.isReady || ApiClient.accessToken == null) return;
     final session = ApiClient.session;
     if (_runningSession == session) return;
     final last = _lastRun;
     // Đăng xuất, hết phiên hoặc đổi tài khoản thì không tính lần tải trước.
-    if (last != null && _lastSession == session && DateTime.now().difference(last) < minInterval) return;
+    if (!force && last != null && _lastSession == session && DateTime.now().difference(last) < minInterval) return;
     _runningSession = session;
     final quiet = OfflineQuiet();
 

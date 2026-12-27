@@ -568,7 +568,7 @@ void main() {
       // testWidgets tự báo lỗi nếu còn hẹn giờ treo.
     });
 
-    testWidgets('mở app gửi được mục chờ thì báo số mục; đăng xuất thì nhắc số còn lại', (tester) async {
+    testWidgets('mở app gửi được mục chờ thì báo số mục; đăng xuất thì hỏi trước', (tester) async {
       bigView(tester);
       final s = _Server();
       await s.use(() async {
@@ -586,10 +586,20 @@ void main() {
         tester.widget<MobileHeader>(find.byType(MobileHeader)).onOpenMenu();
         await settle(tester);
         final logout = tester.widget<MobileMenuDrawer>(find.byType(MobileMenuDrawer)).onLogout!;
-        // Giống màn hồ sơ của chủ trọ: phiên bị xóa trước khi gọi đăng xuất.
-        await ApiClient.logout();
+        // Còn mục chờ thì hỏi trước: "Ở lại" giữ nguyên phiên.
         logout();
         await settle(tester);
+        expect(find.text('Còn 1 mục chưa gửi'), findsOneWidget);
+        await tester.tap(find.text('Ở lại'));
+        await settle(tester);
+        expect(ApiClient.accessToken, isNotNull);
+        expect(find.byType(MainNavigationScreen), findsOneWidget);
+
+        logout();
+        await settle(tester);
+        await tester.tap(find.text('Vẫn đăng xuất'));
+        await settle(tester);
+        expect(ApiClient.accessToken, isNull);
       });
       expect(find.text('Còn 1 mục chưa gửi, sẽ gửi khi bạn đăng nhập lại.'), findsOneWidget);
       expect(await store.list(), hasLength(1));

@@ -102,12 +102,33 @@ class OfflineCache {
     }
   }
 
-  static Future<void> write(String key, dynamic data) async {
+  static Future<String?> etagOf(String key) async {
+    try {
+      return await _store?.etag(key);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Máy chủ báo bản lưu vẫn đúng (304): chỉ làm mới giờ lưu.
+  static Future<void> touch(String key) async {
     final store = _store;
     if (store == null) return;
     try {
       final now = DateTime.now();
-      await store.write(key, jsonEncode(sanitize(data)), now);
+      await store.touch(key, now);
+      _index[key] = now;
+    } catch (e) {
+      debugPrint('[OFFLINE] Không cập nhật được bản lưu: $e');
+    }
+  }
+
+  static Future<void> write(String key, dynamic data, {String? etag}) async {
+    final store = _store;
+    if (store == null) return;
+    try {
+      final now = DateTime.now();
+      await store.write(key, jsonEncode(sanitize(data)), now, etag: etag);
       _index[key] = now;
     } catch (e) {
       debugPrint('[OFFLINE] Không lưu được bản offline: $e');

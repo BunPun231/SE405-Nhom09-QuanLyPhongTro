@@ -8,6 +8,7 @@ import 'tenants/tenant_detail_screen.dart';
 import 'tenants/tenant_form_screen.dart';
 import 'tenants/tenant_history_screen.dart';
 import 'tenants/tenant_ui.dart';
+import '../../widgets/online_only.dart';
 
 /// Module VI – Quản lý Khách thuê (UC49–UC55), phía Quản lý.
 /// UC50: danh sách khách có tìm theo tên/SĐT, lọc trạng thái và tải thêm theo trang.
@@ -144,7 +145,7 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.backgroundLight,
-      floatingActionButton: FloatingActionButton.extended(
+      floatingActionButton: OnlineOnly(child: FloatingActionButton.extended(
         onPressed: _openCreate,
         backgroundColor: AppColors.primary,
         foregroundColor: Colors.white,
@@ -152,7 +153,7 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
         tooltip: 'Thêm khách thuê mới',
         icon: const Icon(Icons.person_add_alt_1_rounded),
         label: const Text('Thêm khách', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
-      ),
+      )),
       body: Column(
         children: [
           Container(

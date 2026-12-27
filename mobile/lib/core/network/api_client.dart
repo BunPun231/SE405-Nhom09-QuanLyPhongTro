@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../offline/face_store.dart';
+import '../offline/gate_scans.dart';
 import '../offline/offline_cache.dart';
 import '../offline/outbox.dart';
 import 'api_exception.dart';
@@ -84,6 +86,7 @@ class ApiClient {
     if (owner != null && owner.isNotEmpty && previousOwner != owner) {
       _session++;
       await OfflineCache.clear();
+      await FaceStore.clear();
       await prefs.setString(_offlineOwnerKey, owner);
     }
     await Outbox.refresh();
@@ -95,6 +98,8 @@ class ApiClient {
     await _clearSession();
     // Bản lưu offline có dữ liệu khách thuê, hóa đơn: không để lại cho người dùng sau.
     await OfflineCache.clear();
+    await FaceStore.clear();
+    await GateScans.forgetOwner();
     OfflineStatus.backOnline();
   }
 
@@ -249,9 +254,14 @@ class ApiClient {
     final quiet = OfflineQuiet.current;
     final startedAt = DateTime.now();
     final session = _session;
-    final request = http.get(uri, headers: _buildHeaders(headers));
+    // Chỉ lượt tải sẵn mới hỏi theo ETag: bản lưu đã bỏ CCCD nên không trả cho màn hình khi đang có mạng.
+    final etag = quiet != null && hasCopy ? await OfflineCache.etagOf(key) : null;
+    final request = http.get(
+      uri,
+      headers: _buildHeaders({...?headers, if (etag != null) 'If-None-Match': etag}),
+    );
 
-    final http.Response response;
+    http.Response response;
     try {
       response = await _send(() => request, timeout: hasCopy ? offlineFallbackTimeout : _timeout);
     } on ApiException catch (e) {
@@ -261,8 +271,12 @@ class ApiClient {
         // Mạng chậm: request có thể xong sau đó, khi ấy cập nhật bản lưu cho lần sau.
         // Đã đăng xuất hoặc đổi tài khoản trong lúc chờ thì bỏ, không ghi lại dữ liệu của người trước.
         request.then((r) {
-          if (_session != session || _accessToken == null || r.statusCode < 200 || r.statusCode >= 300) return;
-          OfflineCache.write(key, _processResponse(r));
+          if (_session != session || _accessToken == null) return;
+          if (r.statusCode == 304) {
+            OfflineCache.touch(key);
+          } else if (r.statusCode >= 200 && r.statusCode < 300) {
+            OfflineCache.write(key, _processResponse(r), etag: r.headers['etag']);
+          }
         }, onError: (_) {}).ignore();
       }
       final copy = await OfflineCache.read(key);
@@ -273,9 +287,21 @@ class ApiClient {
       return copy.data;
     }
 
+    if (etag != null && key != null && response.statusCode == 304) {
+      final copy = await OfflineCache.read(key);
+      if (copy != null) {
+        if (_session == session && _accessToken != null) await OfflineCache.touch(key);
+        return copy.data;
+      }
+      // Bản lưu không đọc được nữa: tải lại đầy đủ.
+      response = await _send(() => http.get(uri, headers: _buildHeaders(headers)));
+    }
+
     final data = _processResponse(response);
     if (quiet == null) OfflineStatus.backOnline(requestStartedAt: startedAt);
-    if (key != null && _session == session && _accessToken != null) await OfflineCache.write(key, data);
+    if (key != null && _session == session && _accessToken != null) {
+      await OfflineCache.write(key, data, etag: response.headers['etag']);
+    }
     return data;
   }
 
@@ -404,35 +430,12 @@ class ApiClient {
     await delete('/api/faces/$userId');
   }
 
+  /// Mọi lỗi đều ném ra: trả danh sách rỗng sẽ khiến các mẫu đang lưu trên máy bị xóa.
   static Future<List<Map<String, dynamic>>> getFaceVectors() async {
-    const endpoints = <String>[
-      '/api/faces',
-      '/api/faces/registered',
-      '/api/faces/list',
-    ];
-
-    for (final endpoint in endpoints) {
-      try {
-        final response = await get(endpoint);
-        final list = response is List ? response : null;
-        if (list != null) {
-          return list
-              .map((item) => Map<String, dynamic>.from(item as Map))
-              .toList();
-        }
-
-        if (response is Map<String, dynamic>) {
-          final payload = response['items'] ?? response['data'];
-          if (payload is List) {
-            return payload
-                .map((item) => Map<String, dynamic>.from(item as Map))
-                .toList();
-          }
-        }
-      } catch (_) {}
-    }
-
-    return const <Map<String, dynamic>>[];
+    final response = await get('/api/faces');
+    final list = response is Map ? (response['items'] ?? response['data']) : response;
+    if (list is! List) throw const ApiException(ApiMessages.unknown);
+    return list.map((item) => Map<String, dynamic>.from(item as Map)).toList();
   }
 }
 

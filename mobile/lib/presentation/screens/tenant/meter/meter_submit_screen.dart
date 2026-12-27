@@ -7,6 +7,7 @@ import '../../../../core/offline/offline_writes.dart';
 import '../../../../core/services/meter_reading_service.dart';
 import '../../../../core/utils/media_helper.dart';
 import 'meter_widgets.dart';
+import '../../../widgets/online_only.dart';
 
 enum _OcrState { idle, running, done, failed, timeout }
 
@@ -476,13 +477,13 @@ class _MeterSubmitScreenState extends State<MeterSubmitScreen> {
       case _OcrState.failed:
         child = MeterNotice.warning(
           _ocrMessage ?? '',
-          trailing: TextButton(onPressed: _runOcr, child: const Text('Thử lại')),
+          trailing: OnlineOnly(child: TextButton(onPressed: _runOcr, child: const Text('Thử lại'))),
         );
         break;
       case _OcrState.timeout:
         child = MeterNotice.warning(
           _ocrMessage ?? '',
-          trailing: TextButton(onPressed: _runOcr, child: const Text('Thử lại')),
+          trailing: OnlineOnly(child: TextButton(onPressed: _runOcr, child: const Text('Thử lại'))),
         );
         break;
       case _OcrState.done:

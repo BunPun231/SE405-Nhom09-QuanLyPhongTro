@@ -6,6 +6,7 @@ import '../../../../core/network/api_exception.dart';
 import '../../../../core/services/resident_service.dart';
 import '../../../../core/utils/media_helper.dart';
 import 'tenant_ui.dart';
+import '../../../widgets/online_only.dart';
 
 /// UC49 (thêm khách mới) và UC53 (cập nhật hồ sơ) — màn hình toàn trang,
 /// chia thành các bước đánh số để người dùng trung niên làm lần lượt.
@@ -270,7 +271,7 @@ class _TenantFormScreenState extends State<TenantFormScreen> {
               const SizedBox(width: 12),
               Expanded(
                 flex: 2,
-                child: ElevatedButton.icon(
+                child: OnlineOnly(child: ElevatedButton.icon(
                   onPressed: _saving ? null : _save,
                   icon: _saving
                       ? const SizedBox(
@@ -287,7 +288,7 @@ class _TenantFormScreenState extends State<TenantFormScreen> {
                     elevation: 0,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                   ),
-                ),
+                )),
               ),
             ],
           ),
@@ -402,12 +403,12 @@ class _TenantFormScreenState extends State<TenantFormScreen> {
         ],
         if (!widget.isEditing && _front != null && !_ocrRunning) ...[
           const SizedBox(height: 8),
-          TextButton.icon(
+          OnlineOnly(child: TextButton.icon(
             onPressed: () => _runOcr(_front!),
             icon: const Icon(Icons.refresh_rounded),
             label: const Text('Đọc lại thông tin từ ảnh mặt trước'),
             style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-          ),
+          )),
         ],
       ],
     );

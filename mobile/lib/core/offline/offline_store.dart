@@ -2,11 +2,16 @@ import 'dart:io';
 
 import 'package:sqflite/sqflite.dart';
 
+import 'local_cipher.dart';
+
 /// Một bản lưu của câu trả lời GET: nội dung JSON (đã lọc) và thời điểm lưu.
 class StoredEntry {
   final String body;
   final DateTime savedAt;
-  const StoredEntry(this.body, this.savedAt);
+
+  /// ETag máy chủ gửi kèm, để lần tải sẵn sau chỉ hỏi "có gì mới không".
+  final String? etag;
+  const StoredEntry(this.body, this.savedAt, [this.etag]);
 }
 
 /// Nơi giữ bản lưu offline. Bản chạy thật dùng SQLite trên máy ([SqliteOfflineStore]);
@@ -15,7 +20,11 @@ abstract class OfflineStore {
   /// Khóa → thời điểm lưu, để biết nhanh khóa nào đã có bản lưu.
   Future<Map<String, DateTime>> index();
   Future<StoredEntry?> read(String key);
-  Future<void> write(String key, String body, DateTime savedAt);
+  Future<void> write(String key, String body, DateTime savedAt, {String? etag});
+  Future<String?> etag(String key);
+
+  /// Máy chủ báo dữ liệu chưa đổi: chỉ cập nhật giờ lưu.
+  Future<void> touch(String key, DateTime savedAt);
 
   /// Giữ lại [maxEntries] bản mới nhất, xóa phần còn lại.
   Future<void> prune(int maxEntries);
@@ -32,7 +41,17 @@ class MemoryOfflineStore implements OfflineStore {
   Future<StoredEntry?> read(String key) async => _rows[key];
 
   @override
-  Future<void> write(String key, String body, DateTime savedAt) async => _rows[key] = StoredEntry(body, savedAt);
+  Future<void> write(String key, String body, DateTime savedAt, {String? etag}) async =>
+      _rows[key] = StoredEntry(body, savedAt, etag);
+
+  @override
+  Future<String?> etag(String key) async => _rows[key]?.etag;
+
+  @override
+  Future<void> touch(String key, DateTime savedAt) async {
+    final old = _rows[key];
+    if (old != null) _rows[key] = StoredEntry(old.body, savedAt, old.etag);
+  }
 
   @override
   Future<void> prune(int maxEntries) async {
@@ -56,25 +75,47 @@ class SqliteOfflineStore implements OfflineStore {
 
   final Database _db;
   final Directory _fileDir;
+  final LocalCipher _cipher;
 
-  SqliteOfflineStore._(this._db, this._fileDir);
+  /// Tăng mỗi lần [clear], để lượt ghi đang mã hóa dở không ghi lại dữ liệu vừa xóa.
+  int _clears = 0;
+
+  SqliteOfflineStore._(this._db, this._fileDir, this._cipher);
 
   /// Mở (hoặc tạo) cơ sở dữ liệu. [databaseFactory] cho phép kiểm thử trên máy tính.
-  static Future<SqliteOfflineStore> open({DatabaseFactory? factory, String? path}) async {
+  /// Không lấy được khóa mã hóa thì ném lỗi: thà không có offline còn hơn lưu bản rõ.
+  static Future<SqliteOfflineStore> open({DatabaseFactory? factory, String? path, LocalCipher? cipher}) async {
+    final c = cipher ?? LocalCipher.shared;
+    await c.ready();
     final f = factory ?? databaseFactory;
     final dbPath = path ?? '${await f.getDatabasesPath()}${Platform.pathSeparator}offline_cache.db';
+    final dir = Directory('${File(dbPath).parent.path}${Platform.pathSeparator}offline_cache_files');
+    const create = 'CREATE TABLE api_cache '
+        '(key TEXT PRIMARY KEY, body TEXT, file TEXT, saved_at INTEGER NOT NULL, etag TEXT)';
+    var upgraded = false;
     final db = await f.openDatabase(
       dbPath,
       options: OpenDatabaseOptions(
-        version: 1,
-        onCreate: (db, _) => db.execute(
-          'CREATE TABLE api_cache (key TEXT PRIMARY KEY, body TEXT, file TEXT, saved_at INTEGER NOT NULL)',
-        ),
+        version: 2,
+        // Ghi đè số 0 lên dữ liệu bị xóa, không để bản rõ cũ nằm lại trong file.
+        onConfigure: (db) => db.rawQuery('PRAGMA secure_delete = ON'),
+        onCreate: (db, _) => db.execute(create),
+        // Bản lưu cũ chưa mã hóa: bỏ, lần sau tải lại.
+        onUpgrade: (db, _, __) async {
+          upgraded = true;
+          await db.execute('DROP TABLE api_cache');
+          await db.execute(create);
+        },
       ),
     );
-    final dir = Directory('${File(dbPath).parent.path}${Platform.pathSeparator}offline_cache_files');
-    return SqliteOfflineStore._(db, dir);
+    if (upgraded) {
+      if (await dir.exists()) await dir.delete(recursive: true);
+      await db.execute('VACUUM');
+    }
+    return SqliteOfflineStore._(db, dir, c);
   }
+
+  Future<void> close() => _db.close();
 
   @override
   Future<Map<String, DateTime>> index() async {
@@ -91,30 +132,54 @@ class SqliteOfflineStore implements OfflineStore {
     final r = rows.first;
     final savedAt = DateTime.fromMillisecondsSinceEpoch(r['saved_at'] as int);
     final file = r['file'] as String?;
+    var sealed = r['body'] as String?;
     if (file != null) {
       final f = File('${_fileDir.path}${Platform.pathSeparator}$file');
       if (!await f.exists()) return null;
-      return StoredEntry(await f.readAsString(), savedAt);
+      sealed = await f.readAsString();
     }
-    final body = r['body'] as String?;
-    return body == null ? null : StoredEntry(body, savedAt);
+    final body = sealed == null ? null : await _cipher.decrypt(sealed);
+    return body == null ? null : StoredEntry(body, savedAt, r['etag'] as String?);
   }
 
   @override
-  Future<void> write(String key, String body, DateTime savedAt) async {
+  Future<void> write(String key, String body, DateTime savedAt, {String? etag}) async {
+    final clears = _clears;
+    final sealed = await _cipher.encrypt(body);
     final old = await _fileOf(key);
     String? file;
-    if (body.length > inlineLimit) {
+    if (sealed.length > inlineLimit) {
       await _fileDir.create(recursive: true);
       file = '${savedAt.microsecondsSinceEpoch}_${key.hashCode.toUnsigned(32)}.json';
-      await File('${_fileDir.path}${Platform.pathSeparator}$file').writeAsString(body, flush: true);
+      await File('${_fileDir.path}${Platform.pathSeparator}$file').writeAsString(sealed, flush: true);
+    }
+    if (clears != _clears) {
+      if (file != null) await _deleteFile(file);
+      return;
     }
     await _db.insert(
       'api_cache',
-      {'key': key, 'body': file == null ? body : null, 'file': file, 'saved_at': savedAt.millisecondsSinceEpoch},
+      {
+        'key': key,
+        'body': file == null ? sealed : null,
+        'file': file,
+        'saved_at': savedAt.millisecondsSinceEpoch,
+        'etag': etag,
+      },
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
     if (old != null && old != file) await _deleteFile(old);
+  }
+
+  @override
+  Future<String?> etag(String key) async {
+    final rows = await _db.query('api_cache', columns: ['etag'], where: 'key = ?', whereArgs: [key], limit: 1);
+    return rows.isEmpty ? null : rows.first['etag'] as String?;
+  }
+
+  @override
+  Future<void> touch(String key, DateTime savedAt) async {
+    await _db.update('api_cache', {'saved_at': savedAt.millisecondsSinceEpoch}, where: 'key = ?', whereArgs: [key]);
   }
 
   @override
@@ -137,6 +202,7 @@ class SqliteOfflineStore implements OfflineStore {
 
   @override
   Future<void> clear() async {
+    _clears++;
     await _db.delete('api_cache');
     if (await _fileDir.exists()) await _fileDir.delete(recursive: true);
   }

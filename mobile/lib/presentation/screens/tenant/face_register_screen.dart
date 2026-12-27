@@ -423,6 +423,13 @@ class _FaceRegisterScreenState extends State<FaceRegisterScreen>
       }
     } catch (e) {
       debugPrint('[FACE REGISTER] Capture error: $e');
+      if (mounted) {
+        // Làm lại từ đầu để còn bấm chụp được.
+        _capturedEmbeddings.clear();
+        _captureCount = 0;
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Lỗi đăng ký: $e'), backgroundColor: Colors.red));
+      }
     } finally {
       if (mounted) setState(() => _isProcessing = false);
     }

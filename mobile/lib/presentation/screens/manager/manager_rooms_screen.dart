@@ -7,6 +7,7 @@ import '../../widgets/tap_area.dart';
 import 'contracts/contract_create_wizard.dart';
 import 'contracts/contract_detail_screen.dart';
 import 'contracts/contract_ui.dart' show StatusBadge, contractStatusText, contractTone;
+import '../../widgets/online_only.dart';
 
 /// Hợp đồng còn gắn với phòng (đang hiệu lực, chờ thu cọc hoặc chờ tất toán).
 const _openContractStatuses = ['ACTIVE', 'DRAFT', 'PENDING_LIQUIDATION'];
@@ -180,7 +181,7 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
                             ],
                           ),
                         ),
-                        IconButton(
+                        OnlineOnly(child: IconButton(
                           onPressed: () => setModalState(() => isEditing = !isEditing),
                           icon: Icon(
                             isEditing ? Icons.close_rounded : Icons.edit_outlined,
@@ -188,8 +189,8 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
                             size: 20,
                           ),
                           tooltip: isEditing ? 'Hủy sửa' : 'Chỉnh sửa',
-                        ),
-                        IconButton(
+                        )),
+                        OnlineOnly(child: IconButton(
                           onPressed: () async {
                             final confirm = await showDialog<bool>(
                               context: bottomSheetContext,
@@ -236,7 +237,7 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
                           },
                           icon: const Icon(Icons.delete_outline_rounded, color: AppColors.danger, size: 20),
                           tooltip: 'Xóa phòng',
-                        ),
+                        )),
                       ],
                     ),
                     const SizedBox(height: 20),
@@ -259,7 +260,7 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
                           ),
                           const SizedBox(width: 12),
                           Expanded(
-                            child: DropdownButtonHideUnderline(
+                            child: OnlineOnly(child: DropdownButtonHideUnderline(
                               child: DropdownButton<String>(
                                 value: ['EMPTY', 'RENTED', 'DEPOSITED', 'REPAIRING', 'OUT_OF_BUSINESS']
                                         .contains(currentStatus)
@@ -311,7 +312,7 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
                                   DropdownMenuItem(value: 'OUT_OF_BUSINESS', child: Text('Ngừng h/đ', overflow: TextOverflow.ellipsis)),
                                 ],
                               ),
-                            ),
+                            )),
                           ),
                         ],
                       ),
@@ -380,7 +381,7 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
                           const SizedBox(width: 12),
                           Expanded(
                             flex: 2,
-                            child: ElevatedButton(
+                            child: OnlineOnly(child: ElevatedButton(
                               onPressed: () async {
                                 if (editRoomNumCtrl.text.trim().isEmpty) return;
                                 try {
@@ -422,7 +423,7 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                               ),
                               child: const Text('Lưu thay đổi', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
-                            ),
+                            )),
                           ),
                         ],
                       ),
@@ -610,7 +611,7 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
                   const SizedBox(width: 12),
                   Expanded(
                     flex: 2,
-                    child: ElevatedButton(
+                    child: OnlineOnly(child: ElevatedButton(
                       onPressed: () async {
                         if (roomNumCtrl.text.trim().isEmpty) return;
                         Navigator.pop(ctx);
@@ -649,7 +650,7 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                       ),
                       child: const Text('Tạo phòng', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
-                    ),
+                    )),
                   ),
                 ],
               ),
@@ -853,7 +854,7 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
                         const SizedBox(width: 12),
                         Expanded(
                           flex: 2,
-                          child: ElevatedButton(
+                          child: OnlineOnly(child: ElevatedButton(
                             onPressed: () async {
                               final fStart = int.tryParse(fromFloorCtrl.text) ?? 1;
                               final fEnd = int.tryParse(toFloorCtrl.text) ?? 1;
@@ -926,7 +927,7 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
                               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                             ),
                             child: const Text('Tạo ngay', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
-                          ),
+                          )),
                         ),
                       ],
                     ),
@@ -1107,23 +1108,23 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
       floatingActionButton: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          FloatingActionButton.small(
+          OnlineOnly(child: FloatingActionButton.small(
             heroTag: 'bulkAddRoomBtn',
             onPressed: _showBulkAddRoomSheet,
             backgroundColor: const Color(0xFF4F46E5),
             elevation: 2,
             tooltip: 'Tạo phòng hàng loạt',
             child: const Icon(Icons.layers_rounded, color: Colors.white, size: 20),
-          ),
+          )),
           const SizedBox(height: 12),
-          FloatingActionButton(
+          OnlineOnly(child: FloatingActionButton(
             heroTag: 'singleAddRoomBtn',
             onPressed: _showAddRoomSheet,
             backgroundColor: AppColors.primary,
             elevation: 3,
             tooltip: 'Thêm phòng mới',
             child: const Icon(Icons.add_rounded, color: Colors.white, size: 28),
-          ),
+          )),
         ],
       ),
       body: Column(
@@ -1275,7 +1276,7 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
               spacing: 12,
               runSpacing: 10,
               children: [
-                OutlinedButton.icon(
+                OnlineOnly(child: OutlinedButton.icon(
                   onPressed: _showBulkAddRoomSheet,
                   icon: const Icon(Icons.layers_rounded, size: 16),
                   label: const Text('Tạo hàng loạt'),
@@ -1283,8 +1284,8 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                   ),
-                ),
-                ElevatedButton.icon(
+                )),
+                OnlineOnly(child: ElevatedButton.icon(
                   onPressed: _showAddRoomSheet,
                   icon: const Icon(Icons.add_rounded, size: 18),
                   label: const Text('Thêm 1 phòng'),
@@ -1295,7 +1296,7 @@ class _ManagerRoomsScreenState extends State<ManagerRoomsScreen> {
                     elevation: 0,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                   ),
-                ),
+                )),
               ],
             ),
           ],

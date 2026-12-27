@@ -4,6 +4,7 @@ import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/invoice_service.dart';
 import '../../../widgets/invoice_detail_sheet.dart';
 import 'invoice_widgets.dart';
+import '../../../widgets/online_only.dart';
 
 /// UC79: Lịch sử giao dịch (ngày, số tiền, phương thức, mã tham chiếu, hóa đơn liên kết),
 /// có tìm kiếm, lọc và xuất CSV. Dùng chung cho Quản lý ([isManager] = true) và Khách thuê.
@@ -414,11 +415,11 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                 ),
               const Spacer(),
               if (widget.isManager && t.status == 'PENDING_RECONCILE')
-                TextButton.icon(
+                OnlineOnly(child: TextButton.icon(
                   onPressed: () => _reconcile(t),
                   icon: const Icon(Icons.link_rounded, size: 18),
                   label: const Text('Gán hóa đơn'),
-                ),
+                )),
             ],
           ),
         ],

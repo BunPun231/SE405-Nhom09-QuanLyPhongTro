@@ -23,6 +23,8 @@ dependencies:
   open_filex: ^4.5.0
   fl_chart: ^0.69.0
   sqflite: ^2.4.8
+  cryptography: ^2.9.0
+  flutter_secure_storage: ^11.2.0
 
 dev_dependencies:
   flutter_test:

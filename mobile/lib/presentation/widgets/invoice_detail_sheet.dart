@@ -8,6 +8,7 @@ import '../screens/manager/invoices/invoice_delete_dialog.dart';
 import '../screens/manager/invoices/invoice_widgets.dart';
 import '../screens/manager/invoices/manual_payment_sheet.dart';
 import 'viet_qr_payment_sheet.dart';
+import 'online_only.dart';
 
 /// UC75: Chi tiết hóa đơn — bảng kê từng khoản, chỉ số điện nước đã dùng, lịch sử thanh toán
 /// và VietQR khi chưa thanh toán xong. Với Quản lý ([isManager]) có thêm: ghi nhận đã thu (UC78),
@@ -301,19 +302,19 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
           const SizedBox(height: 12),
           if (widget.isManager)
             // Quản lý: mở mã QR cỡ lớn để khách quét ngay trên máy quản lý và theo dõi tiền về.
-            OutlinedButton.icon(
+            OnlineOnly(child: OutlinedButton.icon(
               style: InvoiceButtonStyles.outlined(foreground: AppColors.primary),
               onPressed: () => _openQrSheet(inv),
               icon: const Icon(Icons.qr_code_2_rounded),
               label: const Text('Hiện mã QR cho khách quét'),
-            )
+            ))
           else
-            ElevatedButton.icon(
+            OnlineOnly(child: ElevatedButton.icon(
               style: InvoiceButtonStyles.confirm(),
               onPressed: () => _openQrSheet(inv),
               icon: const Icon(Icons.qr_code_2_rounded),
               label: const Text('Thanh toán VietQR'),
-            ),
+            )),
         ],
         if (widget.isManager) ..._managerActions(inv),
         const SizedBox(height: 12),
@@ -338,32 +339,32 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
       const SizedBox(height: 20),
       const SectionLabel('Thao tác'),
       if (inv.isUnpaid)
-        ElevatedButton.icon(
+        OnlineOnly(child: ElevatedButton.icon(
           style: InvoiceButtonStyles.confirm(),
           onPressed: () => _recordPayment(inv),
           icon: const Icon(Icons.payments_rounded),
           label: const Text('Ghi nhận đã thu'),
-        ),
+        )),
       if (inv.canAdjust) ...[
         const SizedBox(height: 10),
         Row(
           children: [
             Expanded(
-              child: OutlinedButton.icon(
+              child: OnlineOnly(child: OutlinedButton.icon(
                 style: InvoiceButtonStyles.outlined(foreground: AppColors.primary),
                 onPressed: () => _adjust(inv),
                 icon: const Icon(Icons.edit_note_rounded),
                 label: const Text('Hủy & tái cấp'),
-              ),
+              )),
             ),
             const SizedBox(width: 10),
             Expanded(
-              child: OutlinedButton.icon(
+              child: OnlineOnly(child: OutlinedButton.icon(
                 style: InvoiceButtonStyles.outlined(foreground: InvoiceTones.dangerText),
                 onPressed: () => _delete(inv),
                 icon: const Icon(Icons.delete_outline_rounded),
                 label: const Text('Xóa'),
-              ),
+              )),
             ),
           ],
         ),

@@ -375,6 +375,7 @@ class MeterReadingApi {
     required double newReading,
     String? base64Image,
     String? mimeType,
+    String? performedAt, // giờ người dùng thao tác trên máy
     Duration? timeout,
   }) async {
     final body = {
@@ -384,6 +385,7 @@ class MeterReadingApi {
       'newReading': newReading,
       if (base64Image != null) 'base64Image': base64Image,
       if (base64Image != null) 'mimeType': mimeType ?? 'image/jpeg',
+      if (performedAt != null) 'performedAt': performedAt,
     };
     final data = timeout == null
         ? await ApiClient.post(_base, body: body)

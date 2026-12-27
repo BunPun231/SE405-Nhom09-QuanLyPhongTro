@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/services/invoice_service.dart';
 import '../../core/utils/error_text.dart';
+import 'online_only.dart';
 
 String _fmt(double v) => formatVnd(v, withSymbol: false);
 
@@ -718,7 +719,7 @@ class _VietQrPaymentSheetState extends State<VietQrPaymentSheet> {
             const SizedBox(width: 10),
             Expanded(
               flex: 2,
-              child: ElevatedButton.icon(
+              child: OnlineOnly(child: ElevatedButton.icon(
                 onPressed: _isChecking ? null : _checkPaymentManual,
                 icon: _isChecking
                     ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
@@ -731,7 +732,7 @@ class _VietQrPaymentSheetState extends State<VietQrPaymentSheet> {
                   elevation: 0,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                 ),
-              ),
+              )),
             ),
           ],
         ),

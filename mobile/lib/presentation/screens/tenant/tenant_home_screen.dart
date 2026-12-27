@@ -4,6 +4,7 @@ import '../../../core/services/contract_service.dart';
 import '../../../core/services/invoice_service.dart';
 import '../../widgets/viet_qr_payment_sheet.dart';
 import '../../widgets/invoice_detail_sheet.dart';
+import '../../widgets/online_only.dart';
 
 class TenantHomeScreen extends StatefulWidget {
   final Function(int) onNavigateTab;
@@ -20,6 +21,9 @@ class _TenantHomeScreenState extends State<TenantHomeScreen> {
   InvoiceResult? _unpaidInvoice;
   bool _isLoading = true;
 
+  /// Không tải được thì không được báo "không có hóa đơn nào".
+  bool _invoicesFailed = false;
+
   @override
   void initState() {
     super.initState();
@@ -31,6 +35,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen> {
     ContractResult? contract;
     ContractDetailResult? detail;
     InvoiceResult? unpaidInvoice;
+    var invoicesFailed = false;
     try {
       final contracts = await ContractService.listMine();
       if (contracts.isNotEmpty) {
@@ -53,11 +58,13 @@ class _TenantHomeScreenState extends State<TenantHomeScreen> {
         }
       }
     } catch (e) {
+      invoicesFailed = true;
       print('Error loading tenant home invoices: $e');
     }
     _contract = contract;
     _contractDetail = detail;
     _unpaidInvoice = unpaidInvoice;
+    _invoicesFailed = invoicesFailed;
     if (mounted) setState(() => _isLoading = false);
   }
 
@@ -253,7 +260,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen> {
                               ),
                               const SizedBox(width: 8),
                               Expanded(
-                                child: ElevatedButton.icon(
+                                child: OnlineOnly(child: ElevatedButton.icon(
                                   onPressed: () {
                                     VietQrPaymentSheet.show(
                                       context,
@@ -270,12 +277,23 @@ class _TenantHomeScreenState extends State<TenantHomeScreen> {
                                   ),
                                   icon: const Icon(Icons.qr_code_2_rounded, size: 18),
                                   label: const Text('Thanh Toán VietQR ➜', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                                ),
+                                )),
                               ),
                             ],
                           ),
                         ],
                       ),
+                    )
+                  else if (_invoicesFailed)
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFF4E5),
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: const Text('Chưa tải được hóa đơn. Kéo xuống để thử lại khi có mạng.',
+                          style: TextStyle(fontSize: 13, color: Color(0xFFB45309), fontWeight: FontWeight.w600)),
                     )
                   else
                     Container(

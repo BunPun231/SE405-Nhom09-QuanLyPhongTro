@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/services/auth_service.dart';
 import '../../core/services/user_service.dart';
+import 'online_only.dart';
 
 /// Widget dùng chung cho các màn "Tài khoản" (UC03 xem, UC04 sửa hồ sơ, UC05 đổi mật khẩu).
 
@@ -230,7 +231,7 @@ Widget _errorBanner(String? message) {
 Widget _submitButton({required String label, required bool loading, required VoidCallback? onPressed}) {
   return SizedBox(
     width: double.infinity,
-    child: ElevatedButton(
+    child: OnlineOnly(child: ElevatedButton(
       onPressed: loading ? null : onPressed,
       style: ElevatedButton.styleFrom(
         backgroundColor: AppColors.primary,
@@ -241,7 +242,7 @@ Widget _submitButton({required String label, required bool loading, required Voi
       child: loading
           ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
           : Text(label, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-    ),
+    )),
   );
 }
 

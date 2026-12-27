@@ -7,6 +7,7 @@ import '../../../core/services/resident_service.dart';
 import 'contracts/contract_create_wizard.dart';
 import 'contracts/contract_detail_screen.dart';
 import 'contracts/contract_ui.dart';
+import '../../widgets/online_only.dart';
 
 /// UC64 – Danh sách hợp đồng (phía Quản lý): lọc theo khu trọ, trạng thái, phòng;
 /// tìm theo tên khách / số phòng; phân trang 20 bản ghi (BR64.8).
@@ -230,14 +231,14 @@ class _ManagerContractsScreenState extends State<ManagerContractsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.backgroundLight,
-      floatingActionButton: FloatingActionButton.extended(
+      floatingActionButton: OnlineOnly(child: FloatingActionButton.extended(
         onPressed: _motels.isEmpty ? null : _openCreate,
         backgroundColor: AppColors.primary,
         foregroundColor: Colors.white,
         elevation: 2,
         icon: const Icon(Icons.add_rounded),
         label: const Text('Lập hợp đồng', style: TextStyle(fontWeight: FontWeight.w700)),
-      ),
+      )),
       body: _loadingInit
           ? const Center(child: CircularProgressIndicator(color: AppColors.primary, strokeWidth: 2))
           : _motels.isEmpty
@@ -441,11 +442,11 @@ class _ManagerContractsScreenState extends State<ManagerContractsScreen> {
                   if (_query.isNotEmpty && _hasMore)
                     OutlinedButton(onPressed: _loadMore, child: const Text('Tải thêm để tìm tiếp'))
                   else
-                    ElevatedButton.icon(
+                    OnlineOnly(child: ElevatedButton.icon(
                       onPressed: _openCreate,
                       icon: const Icon(Icons.add_rounded, size: 18),
                       label: const Text('Tạo hợp đồng mới'),
-                    ),
+                    )),
                 ],
               ),
             ),

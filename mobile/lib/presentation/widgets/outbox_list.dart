@@ -5,7 +5,7 @@ import '../../core/offline/outbox.dart';
 
 /// Danh sách mục đã lưu trên máy, chưa gửi. Không có mục nào thì không chiếm chỗ.
 class OutboxList extends StatelessWidget {
-  /// Chỉ hiện một loại mục ('meter' | 'ticket'); null là hiện tất cả.
+  /// Chỉ hiện một loại mục ('meter' | 'ticket' | 'complete' | 'gate'); null là hiện tất cả.
   final String? kind;
   const OutboxList({super.key, this.kind});
 

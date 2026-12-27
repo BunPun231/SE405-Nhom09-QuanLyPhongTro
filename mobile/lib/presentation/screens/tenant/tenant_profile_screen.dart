@@ -7,6 +7,7 @@ import '../../../core/network/api_client.dart';
 import '../../widgets/account_widgets.dart';
 import 'face_register_screen.dart';
 import '../../../core/utils/error_text.dart';
+import '../../widgets/online_only.dart';
 
 class TenantProfileScreen extends StatefulWidget {
   final VoidCallback? onLogout;
@@ -175,7 +176,7 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
                 const SizedBox(height: 20),
                 SizedBox(
                   width: double.infinity,
-                  child: ElevatedButton(
+                  child: OnlineOnly(child: ElevatedButton(
                     onPressed: isSubmitting
                         ? null
                         : () async {
@@ -241,7 +242,7 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
                         : const Text('Lưu mật khẩu mới',
                             style: TextStyle(
                                 fontWeight: FontWeight.bold, fontSize: 15)),
-                  ),
+                  )),
                 ),
               ],
             ),
@@ -387,13 +388,13 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
                 },
               ),
               const Divider(height: 1, indent: 60),
-              _buildTile(
+              OnlineOnly(child: _buildTile(
                 icon: Icons.face_retouching_natural_rounded,
                 color: const Color(0xFF0EA5E9),
                 title: 'Đăng ký khuôn mặt',
                 subtitle: 'Dùng khuôn mặt để mở cổng',
                 onTap: _openFaceRegistration,
-              ),
+              )),
             ],
           ),
         ),
