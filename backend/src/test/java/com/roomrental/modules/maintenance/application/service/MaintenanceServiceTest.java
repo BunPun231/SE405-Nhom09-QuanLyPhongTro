@@ -15,6 +15,7 @@ import com.roomrental.modules.maintenance.domain.model.MaintenanceStatus;
 import com.roomrental.modules.maintenance.infrastructure.entity.MaintenanceTicketEntity;
 import com.roomrental.modules.maintenance.infrastructure.repository.MaintenanceDetailJpaRepository;
 import com.roomrental.modules.maintenance.infrastructure.repository.MaintenanceTicketJpaRepository;
+import com.roomrental.modules.room.application.service.RoomAccessGuard;
 import com.roomrental.modules.room.domain.model.Room;
 import com.roomrental.modules.room.domain.repository.RoomRepository;
 import org.junit.jupiter.api.AfterEach;
@@ -53,6 +54,7 @@ class MaintenanceServiceTest {
     @Mock private DeviceMovementLogJpaRepository deviceMovementLogJpaRepository;
     @Mock private UserJpaRepository userRepository;
     @Mock private CloudinaryService cloudinaryService;
+    @Mock private RoomAccessGuard roomAccessGuard;
 
     @InjectMocks private MaintenanceService maintenanceService;
 
@@ -290,5 +292,67 @@ class MaintenanceServiceTest {
 
         verify(ticketRepository, never()).findByReportedByAndClientRequestId(any(), any());
         verify(ticketRepository).save(any());
+    }
+
+    @Test
+    @DisplayName("Ticket of a room the manager may not access: not returned, not changed")
+    void ticketOfAnotherTenant_isNotFound() {
+        when(ticketRepository.findById(10L)).thenReturn(Optional.of(ticket(UUID.randomUUID(), null)));
+        when(roomAccessGuard.requireRoom(101L)).thenThrow(BaseException.notFound("Room", 101L));
+
+        assertThatThrownBy(() -> maintenanceService.getTicketDetail(10L)).isInstanceOf(BaseException.class);
+        assertThatThrownBy(() -> maintenanceService.cancelTicket(10L, "x")).isInstanceOf(BaseException.class);
+        verify(ticketRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Resident sees only the tickets they reported")
+    void resident_seesOnlyOwnTickets() {
+        signInAs("RESIDENT");
+        when(ticketRepository.findById(10L)).thenReturn(Optional.of(ticket(currentUserId, null)));
+        when(ticketRepository.findById(11L)).thenReturn(Optional.of(ticket(UUID.randomUUID(), null)));
+
+        assertThat(maintenanceService.getTicketDetail(10L).reportedBy()).isEqualTo(currentUserId);
+        assertThatThrownBy(() -> maintenanceService.getTicketDetail(11L)).isInstanceOf(BaseException.class);
+    }
+
+    @Test
+    @DisplayName("Technician cannot complete a ticket assigned to someone else")
+    void technician_cannotCompleteOthersTicket() {
+        signInAs("TECHNICIAN");
+        when(ticketRepository.findById(10L)).thenReturn(Optional.of(ticket(UUID.randomUUID(), UUID.randomUUID())));
+
+        assertThatThrownBy(() -> maintenanceService.completeTicket(10L, new CompleteTicketCommand(List.of(), "x", null)))
+                .isInstanceOf(BaseException.class);
+        verify(ticketRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Technician of another tenant cannot be assigned")
+    void assignTicket_technicianOfAnotherTenant_isNotFound() {
+        UserEntity tech = new UserEntity();
+        tech.setId(UUID.randomUUID());
+        tech.setTenantId(UUID.randomUUID());
+        tech.setRole("TECHNICIAN");
+        when(ticketRepository.findById(10L)).thenReturn(Optional.of(ticket(UUID.randomUUID(), null)));
+        when(userRepository.findById(tech.getId())).thenReturn(Optional.of(tech));
+
+        assertThatThrownBy(() -> maintenanceService.assignTicket(10L, new AssignTicketCommand(tech.getId())))
+                .isInstanceOf(BaseException.class);
+        verify(ticketRepository, never()).save(any());
+    }
+
+    private void signInAs(String role) {
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                currentUserId.toString(), null, List.of(new SimpleGrantedAuthority("ROLE_" + role))));
+    }
+
+    private static MaintenanceTicketEntity ticket(UUID reportedBy, UUID assignedTo) {
+        MaintenanceTicketEntity ticket = new MaintenanceTicketEntity();
+        ticket.setRoomId(101L);
+        ticket.setReportedBy(reportedBy);
+        ticket.setAssignedTo(assignedTo);
+        ticket.setStatus(MaintenanceStatus.OPEN.name());
+        return ticket;
     }
 }

@@ -467,7 +467,7 @@ void main() {
       await check(tester,
           role: UserRole.tenant,
           screen: const TenantMaintenanceScreen(),
-          paths: {'/api/maintenance/my-tickets', '/api/contracts/resident/u1'},
+          paths: {'/api/maintenance/my-tickets', '/api/contracts/resident/u1', '/api/contracts/7/detail'},
           shows: find.textContaining('101'));
     });
 

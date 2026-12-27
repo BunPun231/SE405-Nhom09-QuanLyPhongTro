@@ -16,6 +16,8 @@ public interface MeterReadingJpaRepository extends JpaRepository<MeterReadingEnt
     Optional<MeterReadingEntity> findByIdAndTenantId(Long id, UUID tenantId);
     List<MeterReadingEntity> findByRoomIdAndTenantId(Long roomId, UUID tenantId);
     long countByTenantId(UUID tenantId);
+
+    long countByTenantIdAndStatus(UUID tenantId, MeterReadingStatus status);
     List<MeterReadingEntity> findByRoomIdAndBillingMonth(Long roomId, LocalDate billingMonth);
     Page<MeterReadingEntity> findByTenantId(UUID tenantId, Pageable pageable);
     Page<MeterReadingEntity> findByTenantIdAndStatus(UUID tenantId, MeterReadingStatus status, Pageable pageable);

@@ -467,6 +467,10 @@ public class InvoiceService {
 
     @Transactional(readOnly = true)
     public java.math.BigDecimal getResidentBalance(UUID residentId) {
+        // Khách của chủ trọ khác: không có hợp đồng trong tài khoản này
+        if (contractRepository.findByResidentUserId(SecurityUtils.requireTenantId(), residentId).isEmpty()) {
+            return java.math.BigDecimal.ZERO;
+        }
         return residentBalanceRepository.findById(residentId)
             .map(rb -> rb.getBalance() != null ? rb.getBalance() : java.math.BigDecimal.ZERO)
             .orElse(java.math.BigDecimal.ZERO);
@@ -477,12 +481,8 @@ public class InvoiceService {
         if (residentIds == null || residentIds.isEmpty()) {
             return java.util.Collections.emptyMap();
         }
-        return residentIds.stream().collect(Collectors.toMap(
-            id -> id,
-            id -> residentBalanceRepository.findById(id)
-                .map(rb -> rb.getBalance() != null ? rb.getBalance() : java.math.BigDecimal.ZERO)
-                .orElse(java.math.BigDecimal.ZERO)
-        ));
+        return residentIds.stream().distinct()
+            .collect(Collectors.toMap(id -> id, this::getResidentBalance));
     }
 
 
@@ -492,9 +492,22 @@ public class InvoiceService {
         UUID tenantId = SecurityUtils.requireTenantId();
         Invoice invoice = invoiceRepository.findByIdAndTenantId(id, tenantId)
             .orElseThrow(() -> BaseException.notFound("Invoice", id));
+        requireVisibleToCurrentUser(invoice, tenantId);
         List<InvoiceDetail> details = invoiceDetailRepository.findByInvoiceId(id);
         invoice.setDetails(details);
         return toResult(invoice);
+    }
+
+    /** Khách thuê chỉ xem được hóa đơn thuộc hợp đồng của mình. */
+    private void requireVisibleToCurrentUser(Invoice invoice, UUID tenantId) {
+        if (!"RESIDENT".equalsIgnoreCase(SecurityUtils.getCurrentRole())) {
+            return;
+        }
+        boolean own = contractRepository.findByResidentUserId(tenantId, SecurityUtils.getCurrentUserId()).stream()
+                .anyMatch(c -> c.getId().equals(invoice.getContractId()));
+        if (!own) {
+            throw BaseException.notFound("Invoice", invoice.getId());
+        }
     }
 
     /**
@@ -813,6 +826,7 @@ public class InvoiceService {
         UUID tenantId = SecurityUtils.requireTenantId();
         Invoice invoice = invoiceRepository.findByIdAndTenantId(id, tenantId)
                 .orElseThrow(() -> BaseException.notFound("Invoice", id));
+        requireVisibleToCurrentUser(invoice, tenantId);
 
         Room room = roomRepository.findById(invoice.getRoomId())
                 .orElseThrow(() -> BaseException.notFound("Room", invoice.getRoomId()));

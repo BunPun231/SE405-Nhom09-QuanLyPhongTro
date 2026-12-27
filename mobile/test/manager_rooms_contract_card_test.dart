@@ -31,9 +31,14 @@ void main() {
         final path = req.url.path;
         if (path.startsWith('/api/contracts/')) return json(page([]));
         if (path.contains('/rooms/') && path.endsWith('/status')) {
+          final status = (jsonDecode(req.body) as Map)['status'] as String;
+          // Đúng như máy chủ: chỉ nhận các trạng thái của RoomStatus.
+          if (!['EMPTY', 'DEPOSITED', 'RENTED', 'REPAIRING', 'OUT_OF_BUSINESS'].contains(status)) {
+            return json({'code': 'BAD_REQUEST', 'message': 'Trạng thái phòng không hợp lệ: $status'}, 400);
+          }
           return rejectUpdate
               ? json({'code': 'CONFLICT', 'message': 'Không đổi được trạng thái'}, 409)
-              : json({'data': room((jsonDecode(req.body) as Map)['status'] as String)});
+              : json({'data': room(status)});
         }
         if (path.endsWith('/rooms')) {
           return json(page([room(roomStatus)]));
@@ -81,6 +86,15 @@ void main() {
       await openRoom(tester);
       expect(find.text('Lập hợp đồng'), findsNothing);
       await changeStatus(tester, 'Đặt cọc');
+      expect(find.text('Lập hợp đồng'), findsOneWidget);
+    }, () => backend(roomStatus: 'REPAIRING'));
+  });
+
+  testWidgets('Đổi phòng Sửa chữa về Trống được máy chủ chấp nhận', (tester) async {
+    await http.runWithClient(() async {
+      await openRoom(tester);
+      await changeStatus(tester, 'Trống');
+      expect(find.text('Cập nhật trạng thái thành công!'), findsOneWidget);
       expect(find.text('Lập hợp đồng'), findsOneWidget);
     }, () => backend(roomStatus: 'REPAIRING'));
   });

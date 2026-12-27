@@ -189,4 +189,33 @@ class InvoiceServiceTest {
         verify(invoiceRepository).softDelete(6L);
         verifyNoInteractions(meterReadingRepository);
     }
+
+    @Test
+    @DisplayName("Resident cannot open an invoice of another contract")
+    void getDetail_residentOfAnotherContract_isNotFound() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(userId.toString(), null,
+                        List.of(new SimpleGrantedAuthority("ROLE_RESIDENT"))));
+        when(invoiceRepository.findByIdAndTenantId(1L, tenantId)).thenReturn(java.util.Optional.of(
+                invoice(1, "PENDING", "2026-04-01", 10L, BigDecimal.TEN, BigDecimal.ZERO)));
+        com.roomrental.modules.contract.domain.model.Contract other =
+                new com.roomrental.modules.contract.domain.model.Contract();
+        other.setId(8L);
+        when(contractRepository.findByResidentUserId(tenantId, userId)).thenReturn(List.of(other));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.getDetail(1L))
+                .isInstanceOf(com.roomrental.common.exception.BaseException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.getPaymentInfo(1L))
+                .isInstanceOf(com.roomrental.common.exception.BaseException.class);
+    }
+
+    @Test
+    @DisplayName("Balance of a resident of another tenant is not revealed")
+    void getResidentBalance_otherTenant_isZero() {
+        UUID residentId = UUID.randomUUID();
+        when(contractRepository.findByResidentUserId(tenantId, residentId)).thenReturn(List.of());
+
+        assertThat(service.getResidentBalance(residentId)).isEqualByComparingTo("0");
+        verifyNoInteractions(residentBalanceRepository);
+    }
 }
