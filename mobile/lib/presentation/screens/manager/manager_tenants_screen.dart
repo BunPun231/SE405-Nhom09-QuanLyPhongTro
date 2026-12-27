@@ -5,7 +5,7 @@ import '../../../core/services/resident_service.dart';
 import '../../../core/services/invoice_service.dart';
 import '../../../core/services/face_recognition_service.dart';
 import '../../../core/services/upload_service.dart';
-import '../../../core/ocr/cccd_ocr_service.dart';
+import '../../../core/ocr/cccd_qr_service.dart';
 import '../../widgets/ocr_image_picker.dart';
 import '../tenant/face_register_screen.dart';
 import 'package:image_cropper/image_cropper.dart';
@@ -502,8 +502,9 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
   // ─────────────────────────────────────────────────────────────────────────────
   // MODAL: Thêm mới hoặc Cập nhật khách thuê (AddResidentModal trên Web FE)
   // ─────────────────────────────────────────────────────────────────────────────
-  /// Chụp/chọn ảnh mặt trước CCCD → cắt sát viền thẻ → OCR offline → tự động điền họ tên & số CCCD.
-  /// Trả về đường dẫn ảnh thẻ ĐÃ CẮT GỌN để lưu làm minh chứng (không lưu ảnh gốc dư nền).
+  /// Chụp/chọn ảnh mặt trước CCCD → quét mã QR trên ẢNH GỐC (giữ nguyên viền trắng + độ phân giải)
+  /// → tự động điền họ tên & số CCCD → mở ImageCropper cắt gọn thẻ làm minh chứng (idCardFrontUrl).
+  /// Trả về đường dẫn ảnh thẻ ĐÃ CẮT GỌN, hoặc null nếu người dùng huỷ crop.
   Future<String?> _pickAndOcrCccd(
     TextEditingController nameCtrl,
     TextEditingController idCardCtrl,
@@ -511,7 +512,36 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
     final path = await pickImagePath(context);
     if (path == null || !mounted) return null;
 
-    // Cắt sát viền thẻ CCCD, cho phép xoay góc tự do.
+    final qrService = CccdQrService();
+    final result = await qrService.extractFromIdCard(path);
+    await qrService.dispose();
+
+    if (result != null && result.idNumber != null) {
+      if (result.fullName != null && result.fullName!.isNotEmpty) {
+        nameCtrl.text = result.fullName!;
+      }
+      if (result.idNumber != null && result.idNumber!.isNotEmpty) {
+        idCardCtrl.text = result.idNumber!;
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Đã tự động điền thông tin từ mã QR CCCD.'),
+            backgroundColor: AppColors.success,
+          ),
+        );
+      }
+    } else {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Không tìm thấy mã QR trên thẻ. Vui lòng nhập thông tin thủ công.'),
+            backgroundColor: AppColors.warning,
+          ),
+        );
+      }
+    }
+
     final cropped = await ImageCropper().cropImage(
       sourcePath: path,
       aspectRatio: const CropAspectRatio(ratioX: 1.5, ratioY: 1.0),
@@ -529,26 +559,7 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
     );
     if (cropped == null || !mounted) return null;
 
-    final result = await CccdOcrService().extractFromIdCard(cropped.path);
-    if (result.fullName != null && result.fullName!.isNotEmpty) {
-      nameCtrl.text = result.fullName!;
-    }
-    if (result.idNumber != null && result.idNumber!.isNotEmpty) {
-      idCardCtrl.text = result.idNumber!;
-    }
-
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(result.idNumber == null
-              ? 'Đã lấy ảnh CCCD nhưng chưa đọc rõ số. Vui lòng kiểm tra và nhập lại.'
-              : 'Đã tự động điền thông tin từ CCCD. Vui lòng kiểm tra lại.'),
-          backgroundColor: result.idNumber == null ? AppColors.warning : AppColors.success,
-        ),
-      );
-    }
-    // Ảnh thẻ đã cắt gọn + làm nét → lưu làm minh chứng.
-    return result.processedImagePath;
+    return cropped.path;
   }
 
   void _showResidentFormSheet({ResidentResult? editingResident}) {

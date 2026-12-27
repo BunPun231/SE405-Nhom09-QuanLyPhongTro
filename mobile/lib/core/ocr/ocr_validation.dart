@@ -66,18 +66,32 @@ class OcrValidation {
   }
 
   /// Check if line contains technical specification keywords for water/electricity meters
+/// Check if line contains technical specification keywords or power-of-10 multiplier rows for water/electricity meters
   static bool isTechnicalLine(String line) {
-    final lower = line.toLowerCase();
-    return lower.contains('dn') ||
-        lower.contains('qn') ||
-        lower.contains('pn') ||
-        lower.contains('ps') ||
-        lower.contains('bar') ||
-        lower.contains('bac') ||
-        lower.contains('lxs') ||
-        lower.contains('iso') ||
-        lower.contains('class') ||
-        lower.contains('tp') ||
-        lower.contains('x0');
+    final lower = line.toLowerCase().trim();
+    if (lower.isEmpty) return false;
+
+    // Check 1-letter unit words with word boundaries
+    if (RegExp(r'(v|a)', caseSensitive: false).hasMatch(lower)) return true;
+
+    // Check technical keywords
+    const keywords = [
+      'dn', 'qn', 'pn', 'ps', 'bar', 'bac', 'lxs', 'iso', 'class', 'tp', 'x0',
+      'kwh', 'hz', 'gb/t', 'electric', 'meter', 'co.ltd', 'thanh'
+    ];
+    for (final kw in keywords) {
+      if (lower.contains(kw)) return true;
+    }
+
+    // Check power-of-10 multiplier rows (10000, 1000, 100, 10, 1, 01 or long sequences of 0 and 1)
+    final digitsOnly = lower.replaceAll(RegExp(r'[^0-9]'), '');
+    if (['10000', '1000', '100', '10', '1', '01', '001', '0001'].contains(digitsOnly)) {
+      return true;
+    }
+    if (digitsOnly.length > 7 && RegExp(r'^[01]+$').hasMatch(digitsOnly)) {
+      return true;
+    }
+
+    return false;
   }
 }

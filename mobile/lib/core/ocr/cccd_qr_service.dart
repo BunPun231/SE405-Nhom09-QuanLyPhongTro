@@ -31,6 +31,8 @@ class CccdQrService {
       final inputImage = InputImage.fromFilePath(imagePath);
       final barcodes = await _scanner.processImage(inputImage);
 
+      debugPrint('CCCD QR COUNT: ${barcodes.length}');
+
       if (barcodes.isEmpty) {
         debugPrint('CCCD QR: Không tìm thấy mã QR');
         return null;
@@ -39,7 +41,7 @@ class CccdQrService {
       final rawValue = barcodes.first.rawValue;
       if (rawValue == null || rawValue.isEmpty) return null;
 
-      debugPrint('CCCD QR RAW: ');
+      debugPrint('CCCD QR RAW: $rawValue');
 
       // Format: Số CCCD | Số CMND cũ | Họ tên | Ngày sinh (ddMMyyyy) | Giới tính | Địa chỉ | Ngày cấp (ddMMyyyy)
       final parts = rawValue.split('|');
@@ -52,7 +54,12 @@ class CccdQrService {
       DateTime? dob;
       if (parts.length > 3 && parts[3].trim().length == 8) {
         final dobStr = parts[3].trim();
-        dob = DateTime.tryParse('--');
+        final day = int.tryParse(dobStr.substring(0, 2));
+        final month = int.tryParse(dobStr.substring(2, 4));
+        final year = int.tryParse(dobStr.substring(4, 8));
+        if (day != null && month != null && year != null) {
+          dob = DateTime(year, month, day);
+        }
       }
 
       final gender = parts.length > 4 ? parts[4].trim() : null;
@@ -61,7 +68,12 @@ class CccdQrService {
       DateTime? issueDate;
       if (parts.length > 6 && parts[6].trim().length == 8) {
         final dateStr = parts[6].trim();
-        issueDate = DateTime.tryParse('--');
+        final day = int.tryParse(dateStr.substring(0, 2));
+        final month = int.tryParse(dateStr.substring(2, 4));
+        final year = int.tryParse(dateStr.substring(4, 8));
+        if (day != null && month != null && year != null) {
+          issueDate = DateTime(year, month, day);
+        }
       }
 
       return CccdQrResult(
@@ -75,7 +87,7 @@ class CccdQrService {
         rawData: rawValue,
       );
     } catch (e) {
-      debugPrint('CCCD QR Error: ');
+      debugPrint('CCCD QR Error: $e');
       return null;
     }
   }

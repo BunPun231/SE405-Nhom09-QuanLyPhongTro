@@ -1,4 +1,4 @@
-﻿import 'dart:io';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:image_cropper/image_cropper.dart';
 import '../../../core/constants/app_colors.dart';
@@ -101,6 +101,35 @@ class _MeterOcrPreviewSheetState extends State<_MeterOcrPreviewSheet> {
     await _scan(cropped.path, autoCrop: false);
   }
 
+  void _showZoomDialog(String imagePath) {
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.black,
+        insetPadding: EdgeInsets.zero,
+        child: Stack(
+          children: [
+            Center(
+              child: InteractiveViewer(
+                minScale: 1.0,
+                maxScale: 4.0,
+                child: Image.file(File(imagePath), fit: BoxFit.contain),
+              ),
+            ),
+            Positioned(
+              top: 40,
+              right: 20,
+              child: IconButton(
+                icon: const Icon(Icons.close, color: Colors.white, size: 28),
+                onPressed: () => Navigator.pop(ctx),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   bool get _belowOld {
     final v = double.tryParse(_readingCtrl.text.trim());
     return v != null && widget.oldReading != null && v < widget.oldReading!;
@@ -148,47 +177,67 @@ class _MeterOcrPreviewSheetState extends State<_MeterOcrPreviewSheet> {
               ],
             ),
             const SizedBox(height: 16),
-            // Ảnh đã xử lý / crop làm preview chính
+            // Ảnh đã xử lý / crop làm preview chính (có bấm phóng to)
             if (_processedPath != null) ...[
-              ClipRRect(
-                borderRadius: BorderRadius.circular(14),
-                child: Image.file(
-                  File(_processedPath!),
-                  height: 160,
-                  width: double.infinity,
-                  fit: BoxFit.contain,
-                  errorBuilder: (_, __, ___) => Container(
-                    height: 120,
-                    color: const Color(0xFFE2E8F0),
-                    child: const Center(child: Icon(Icons.broken_image, color: AppColors.textSecondaryLight)),
-                  ),
+              GestureDetector(
+                onTap: () => _showZoomDialog(_processedPath!),
+                child: Stack(
+                  alignment: Alignment.topRight,
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(14),
+                      child: Image.file(
+                        File(_processedPath!),
+                        height: 160,
+                        width: double.infinity,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, __, ___) => Container(
+                          height: 120,
+                          color: const Color(0xFFE2E8F0),
+                          child: const Center(child: Icon(Icons.broken_image, color: AppColors.textSecondaryLight)),
+                        ),
+                      ),
+                    ),
+                    const Padding(
+                      padding: EdgeInsets.all(8.0),
+                      child: CircleAvatar(
+                        radius: 16,
+                        backgroundColor: Colors.black54,
+                        child: Icon(Icons.zoom_in_rounded, color: Colors.white, size: 18),
+                      ),
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(height: 6),
-              const Text('Vùng số đã cắt & xử lý (dùng để nhận diện)', style: TextStyle(fontSize: 11, color: AppColors.textSecondaryLight)),
+              const Text('Vùng số đã cắt & xử lý (nhấn để phóng to)', style: TextStyle(fontSize: 11, color: AppColors.textSecondaryLight)),
               const SizedBox(height: 10),
             ],
-            // Thumbnail ảnh gốc toàn cảnh
-            Row(
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: Image.file(
-                    File(widget.originalPath),
-                    height: 50,
-                    width: 90,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => const SizedBox(),
+            // Thumbnail ảnh gốc toàn cảnh (ghi chú upload làm minh chứng)
+            GestureDetector(
+              onTap: () => _showZoomDialog(widget.originalPath),
+              child: Row(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.file(
+                      File(widget.originalPath),
+                      height: 50,
+                      width: 90,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => const SizedBox(),
+                    ),
                   ),
-                ),
-                const SizedBox(width: 10),
-                const Expanded(
-                  child: Text(
-                    'Ảnh gốc toàn cảnh (sẽ upload làm minh chứng)',
-                    style: TextStyle(fontSize: 11, color: AppColors.textSecondaryLight, fontStyle: FontStyle.italic),
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: Text(
+                      'Ảnh gốc toàn cảnh (sẽ upload làm minh chứng - nhấn để xem)',
+                      style: TextStyle(fontSize: 11, color: AppColors.textSecondaryLight, fontStyle: FontStyle.italic),
+                    ),
                   ),
-                ),
-              ],
+                  const Icon(Icons.zoom_in, size: 18, color: AppColors.textSecondaryLight),
+                ],
+              ),
             ),
             const SizedBox(height: 16),
             if (_loading)
