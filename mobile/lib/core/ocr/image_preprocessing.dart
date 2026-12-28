@@ -140,17 +140,19 @@ class ImagePreprocessor {
     return outputFile.path;
   }
 
-  /// Pipeline without cropping: Enlargement 2x -> Grayscale & Invert if dark -> Contrast 1.5
+  /// Pipeline without cropping: Adaptive enlargement -> Grayscale & Invert if dark -> Contrast 1.5
   static Future<String> enhanceForMeterNoCrop(String imagePath) async {
     final bytes = await File(imagePath).readAsBytes();
     final decoded = img.decodeImage(bytes);
     if (decoded == null) return imagePath;
 
-    // 1. Enlargement 2x (cubic interpolation)
+    // 1. Adaptive enlargement: if height < 150px -> height ~200px, else 2x
+    final targetHeight = decoded.height < 150 ? 200 : decoded.height * 2;
+    final scale = targetHeight / decoded.height;
     final resized = img.copyResize(
       decoded,
-      width: decoded.width * 2,
-      height: decoded.height * 2,
+      width: (decoded.width * scale).round(),
+      height: targetHeight,
       interpolation: img.Interpolation.cubic,
     );
 
@@ -169,10 +171,13 @@ class ImagePreprocessor {
     img.Image processed = gray;
     if (avgLuminance < 128) {
       processed = img.invert(gray);
+    } else {
+      // Light background (water meter): increase contrast strongly to sharpen dim digits
+      processed = img.adjustColor(gray, contrast: 1.8);
     }
 
-    // 3. Thresholding / Contrast (1.5)
-    final enhanced = img.adjustColor(processed, contrast: 1.5);
+    // 3. Thresholding / Contrast
+    final enhanced = img.adjustColor(processed, contrast: 1.8);
 
     final outputPath = imagePath.replaceAll(RegExp(r'\.(jpg|png|jpeg)$', caseSensitive: false), '_meter_nocrop.jpg');
     final outputFile = File(outputPath.endsWith('_meter_nocrop.jpg') ? outputPath : '${imagePath}_meter_nocrop.jpg');

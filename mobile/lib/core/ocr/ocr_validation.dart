@@ -77,7 +77,8 @@ class OcrValidation {
     // Check technical keywords
     const keywords = [
       'dn', 'qn', 'pn', 'ps', 'bar', 'bac', 'lxs', 'iso', 'class', 'tp', 'x0',
-      'kwh', 'hz', 'gb/t', 'electric', 'meter', 'co.ltd', 'thanh'
+      'kwh', 'hz', 'gb/t', 'electric', 'meter', 'co.ltd', 'thanh',
+      'm3', 'mc'
     ];
     for (final kw in keywords) {
       if (lower.contains(kw)) return true;

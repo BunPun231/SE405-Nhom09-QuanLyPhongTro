@@ -33,29 +33,51 @@ class MeterOcrService {
     final yoloResult = await _yoloDetector.detect(imagePath);
     debugPrint('YOLO DETECTED: border=${yoloResult.borderRect}, isVertical=${yoloResult.isVertical}, digits=${yoloResult.digitsText}, conf=${yoloResult.confidence}');
 
-    // Nếu YOLO tìm thấy digitsText hợp lệ (4-7 chữ số), ưu tiên dùng luôn
-    if (OcrValidation.isValidMeterReading(yoloResult.digitsText)) {
+    // Nếu YOLO tìm thấy digitsText hợp lệ (4-7 chữ số) và confidence >= 0.85, ưu tiên dùng luôn
+    if (yoloResult.confidence >= 0.85 && OcrValidation.isValidMeterReading(yoloResult.digitsText)) {
       final val = double.tryParse(yoloResult.digitsText);
-      if (val != null) {
-        debugPrint('METER SUCCESS VIA YOLO DIRECT: ');
+      if (val != null && yoloResult.borderRect != null) {
+        final croppedPath = await ImagePreprocessor.cropToRect(imagePath, yoloResult.borderRect!);
+        debugPrint('METER SUCCESS VIA YOLO DIRECT: $val (conf=${yoloResult.confidence})');
         return MeterOcrResult(
           reading: val,
           rawText: yoloResult.digitsText,
           errorMessage: null,
-          processedImagePath: imagePath,
+          processedImagePath: croppedPath,
         );
       }
     }
 
+    MeterOcrResult result;
     // Bước 2 & 3: Nếu có borderRect từ YOLO, bỏ qua auto-crop thừa, áp dụng chiến lược xoay 2 bước dựa vào isVertical
     if (yoloResult.borderRect != null) {
       final croppedPath = await ImagePreprocessor.cropToRect(imagePath, yoloResult.borderRect!);
-      return await _extractWithRotationStrategy(croppedPath, yoloResult.isVertical);
+      result = await _extractWithRotationStrategy(croppedPath, yoloResult.isVertical);
+    } else {
+      // Fallback cuối: Nếu không có borderRect từ YOLO, rơi về luồng cũ (ImageCropper + ML Kit)
+      final enhancedPath = await ImagePreprocessor.enhanceForMeter(imagePath);
+      result = await _extractClassic(enhancedPath);
     }
 
-    // Fallback cuối: Nếu không có borderRect từ YOLO, rơi về luồng cũ (ImageCropper + ML Kit)
-    final enhancedPath = await ImagePreprocessor.enhanceForMeter(imagePath);
-    return await _extractClassic(enhancedPath);
+    // Nếu OCR fail hoàn toàn nhưng YOLO có đọc được digits với conf >= 0.50 và length 4-6, fallback về YOLO
+    if (result.reading == null && 
+        yoloResult.digitsText.isNotEmpty && 
+        yoloResult.digitsText.length >= 4 && 
+        yoloResult.digitsText.length <= 6 && 
+        yoloResult.confidence >= 0.50) {
+      final val = double.tryParse(yoloResult.digitsText);
+      if (val != null) {
+        debugPrint('METER FALLBACK TO YOLO (conf=${yoloResult.confidence}): $val');
+        return MeterOcrResult(
+          reading: val,
+          rawText: 'YOLO_FALLBACK: ${yoloResult.digitsText}',
+          errorMessage: null,
+          processedImagePath: result.processedImagePath,
+        );
+      }
+    }
+
+    return result;
   }
 
   Future<MeterOcrResult> extractFromCroppedRegion(String croppedPath) async {
