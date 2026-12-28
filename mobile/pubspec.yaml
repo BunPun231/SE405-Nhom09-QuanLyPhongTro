@@ -33,4 +33,5 @@ flutter:
   assets:
     - assets/models/mobile_face_net.tflite
     - assets/models/ghostfacenet.tflite
+    - assets/models/meter_yolov8n.tflite
 

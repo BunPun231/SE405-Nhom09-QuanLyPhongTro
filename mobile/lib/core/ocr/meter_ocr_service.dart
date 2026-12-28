@@ -1,8 +1,10 @@
+
 import 'package:flutter/foundation.dart';
+import 'image_preprocessing.dart';
 import 'mlkit_ocr_engine.dart';
 import 'ocr_engine.dart';
-import 'image_preprocessing.dart';
 import 'ocr_validation.dart';
+import 'meter_yolo_detector.dart';
 
 class MeterOcrResult {
   final double? reading;
@@ -20,52 +22,111 @@ class MeterOcrResult {
 
 class MeterOcrService {
   final OcrEngine _engine;
+  final MeterYoloDetector _yoloDetector = MeterYoloDetector();
 
   MeterOcrService({OcrEngine? engine}) : _engine = engine ?? MlKitOcrEngine();
 
-  Future<MeterOcrResult> extractReading(String imagePath) =>
-      _extract(imagePath, autoCrop: true);
+  Future<MeterOcrResult> extractReading(String imagePath) async {
+    debugPrint('METER INPUT PATH: $imagePath');
 
-  Future<MeterOcrResult> extractFromCroppedRegion(String croppedPath) =>
-      _extract(croppedPath, autoCrop: false);
+    // Bước 1: Chạy YOLO detector trên ảnh gốc
+    final yoloResult = await _yoloDetector.detect(imagePath);
+    debugPrint('YOLO DETECTED: border=${yoloResult.borderRect}, isVertical=${yoloResult.isVertical}, digits=${yoloResult.digitsText}, conf=${yoloResult.confidence}');
 
-  Future<MeterOcrResult> _extract(String imagePath, {required bool autoCrop}) async {
-    debugPrint('METER INPUT PATH: $imagePath (autoCrop: $autoCrop)');
-
-    final enhancedPath = autoCrop
-        ? await ImagePreprocessor.enhanceForMeter(imagePath)
-        : await ImagePreprocessor.enhanceForMeterNoCrop(imagePath);
-
-    final deskewedPath = await ImagePreprocessor.autoDeskew(enhancedPath, _engine);
-
-    // Lượt 1: OCR trên ảnh đã tiền xử lý & deskew
-    final result = await _engine.recognizeText(deskewedPath);
-    final rawText = result.fullText;
-    debugPrint('METER RAW OCR (pass 1): $rawText');
-    final candidate = _pickBestCandidate(result.lines);
-    if (candidate != null) {
-      return _buildResult(candidate, rawText, deskewedPath);
+    // Nếu YOLO tìm thấy digitsText hợp lệ (4-7 chữ số), ưu tiên dùng luôn
+    if (OcrValidation.isValidMeterReading(yoloResult.digitsText)) {
+      final val = double.tryParse(yoloResult.digitsText);
+      if (val != null) {
+        debugPrint('METER SUCCESS VIA YOLO DIRECT: ');
+        return MeterOcrResult(
+          reading: val,
+          rawText: yoloResult.digitsText,
+          errorMessage: null,
+          processedImagePath: imagePath,
+        );
+      }
     }
 
-    // Fallback: tăng contrast thêm nếu lượt đầu chưa ra kết quả
-    debugPrint('METER FALLBACK: tăng contrast 1.5 và quét lại');
-    final contrastPath = await ImagePreprocessor.adjustContrast(deskewedPath, 1.5);
-    final contrastResult = await _engine.recognizeText(contrastPath);
-    debugPrint('METER RAW OCR (contrast 1.5): ${contrastResult.fullText}');
-    final contrastCandidate = _pickBestCandidate(contrastResult.lines);
-    if (contrastCandidate != null) {
-      return _buildResult(contrastCandidate, contrastResult.fullText, contrastPath);
+    // Bước 2 & 3: Nếu có borderRect từ YOLO, bỏ qua auto-crop thừa, áp dụng chiến lược xoay 2 bước dựa vào isVertical
+    if (yoloResult.borderRect != null) {
+      final croppedPath = await ImagePreprocessor.cropToRect(imagePath, yoloResult.borderRect!);
+      return await _extractWithRotationStrategy(croppedPath, yoloResult.isVertical);
+    }
+
+    // Fallback cuối: Nếu không có borderRect từ YOLO, rơi về luồng cũ (ImageCropper + ML Kit)
+    final enhancedPath = await ImagePreprocessor.enhanceForMeter(imagePath);
+    return await _extractClassic(enhancedPath);
+  }
+
+  Future<MeterOcrResult> extractFromCroppedRegion(String croppedPath) async {
+    return await _extractWithRotationStrategy(croppedPath, false);
+  }
+
+  Future<MeterOcrResult> _extractWithRotationStrategy(String imagePath, bool isVertical) async {
+    final rotations = isVertical ? [90.0, 270.0] : [0.0, 180.0];
+    String? bestCandidate;
+    String bestRawText = '';
+    String bestImagePath = imagePath;
+
+    for (final angle in rotations) {
+      String testPath = imagePath;
+      if (angle != 0.0) {
+        testPath = await ImagePreprocessor.rotateImage(imagePath, angle);
+      }
+
+      // Tiền xử lý chuẩn (Enlargement 2x + Grayscale + Auto-Invert nếu nền tối + Contrast 1.5)
+      final processedPath = await ImagePreprocessor.enhanceForMeterNoCrop(testPath);
+      final deskewedPath = await ImagePreprocessor.autoDeskew(processedPath, _engine);
+
+      final result = await _engine.recognizeText(deskewedPath);
+      debugPrint('METER OCR (angle $angle): ${result.fullText}');
+
+      final candidate = _pickBestCandidate(result.lines);
+      if (candidate != null && OcrValidation.isValidMeterReading(candidate)) {
+        bestCandidate = candidate;
+        bestRawText = result.fullText;
+        bestImagePath = deskewedPath;
+        break;
+      }
+    }
+
+    if (bestCandidate != null) {
+      return _buildResult(bestCandidate, bestRawText, bestImagePath);
+    }
+
+    final fallbackPath = await ImagePreprocessor.adjustContrast(imagePath, 1.8);
+    final fallbackResult = await _engine.recognizeText(fallbackPath);
+    final fallbackCandidate = _pickBestCandidate(fallbackResult.lines);
+
+    if (fallbackCandidate != null) {
+      return _buildResult(fallbackCandidate, fallbackResult.fullText, fallbackPath);
     }
 
     return MeterOcrResult(
       reading: null,
-      rawText: rawText,
+      rawText: bestRawText,
+      errorMessage: 'Không đọc được dãy số đồng hồ. Vui lòng chọn lại vùng số hoặc nhập thủ công.',
+      processedImagePath: bestImagePath,
+    );
+  }
+
+  Future<MeterOcrResult> _extractClassic(String enhancedPath) async {
+    final deskewedPath = await ImagePreprocessor.autoDeskew(enhancedPath, _engine);
+    final result = await _engine.recognizeText(deskewedPath);
+    final candidate = _pickBestCandidate(result.lines);
+
+    if (candidate != null) {
+      return _buildResult(candidate, result.fullText, deskewedPath);
+    }
+
+    return MeterOcrResult(
+      reading: null,
+      rawText: result.fullText,
       errorMessage: 'Không đọc được dãy số đồng hồ. Vui lòng chọn lại vùng số hoặc nhập thủ công.',
       processedImagePath: deskewedPath,
     );
   }
 
-  /// Duyệt từng dòng, bỏ dòng rác, chọn dòng có boundingBox.height lớn nhất trong số dòng hợp lệ.
   String? _pickBestCandidate(List<OcrTextLine> lines) {
     String? bestCandidate;
     double maxBoundingHeight = -1.0;
@@ -73,13 +134,9 @@ class MeterOcrService {
     for (final line in lines) {
       final lineText = line.text.trim();
       final boxHeight = line.boundingBox.height;
-      debugPrint('METER LINE: "$lineText" (height: $boxHeight)');
 
       if (lineText.isEmpty) continue;
-      if (OcrValidation.isTechnicalLine(lineText)) {
-        debugPrint('METER SKIP TECH LINE: $lineText');
-        continue;
-      }
+      if (OcrValidation.isTechnicalLine(lineText)) continue;
 
       final cleaned = OcrValidation.cleanMeterDigits(lineText);
       if (OcrValidation.isValidMeterReading(cleaned) && boxHeight > maxBoundingHeight) {
@@ -99,7 +156,6 @@ class MeterOcrService {
       }
     }
 
-    debugPrint('METER SELECTED CANDIDATE: $bestCandidate (maxHeight: $maxBoundingHeight)');
     return bestCandidate;
   }
 
@@ -121,5 +177,8 @@ class MeterOcrService {
     );
   }
 
-  Future<void> dispose() => _engine.dispose();
+  Future<void> dispose() async {
+    await _yoloDetector.dispose();
+    await _engine.dispose();
+  }
 }

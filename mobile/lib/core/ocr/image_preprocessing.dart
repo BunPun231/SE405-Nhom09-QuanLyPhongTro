@@ -3,6 +3,37 @@ import 'package:image/image.dart' as img;
 import 'ocr_engine.dart';
 
 class ImagePreprocessor {
+
+  static Future<String> rotateImage(String imagePath, double angle) async {
+    final bytes = await File(imagePath).readAsBytes();
+    final original = img.decodeImage(bytes);
+    if (original == null) return imagePath;
+
+    final rotated = img.copyRotate(original, angle: angle);
+    final rotPath = imagePath.replaceAll(RegExp(r'\.(jpg|png|jpeg)$', caseSensitive: false), '_rot_${angle.toInt()}.jpg');
+    final rotFile = File(rotPath);
+    await rotFile.writeAsBytes(img.encodeJpg(rotated, quality: 90));
+    return rotFile.path;
+  }
+
+
+  static Future<String> cropToRect(String imagePath, dynamic rect) async {
+    final bytes = await File(imagePath).readAsBytes();
+    final decoded = img.decodeImage(bytes);
+    if (decoded == null) return imagePath;
+
+    final x = rect.left.toInt().clamp(0, decoded.width - 1);
+    final y = rect.top.toInt().clamp(0, decoded.height - 1);
+    final w = rect.width.toInt().clamp(1, decoded.width - x);
+    final h = rect.height.toInt().clamp(1, decoded.height - y);
+
+    final cropped = img.copyCrop(decoded, x: x, y: y, width: w, height: h);
+    final outputPath = imagePath.replaceAll(RegExp(r'\.(jpg|png|jpeg)$', caseSensitive: false), '_yolo_cropped.jpg');
+    final outputFile = File(outputPath);
+    await outputFile.writeAsBytes(img.encodeJpg(cropped, quality: 95));
+    return outputFile.path;
+  }
+
   /// Check line angles from initial OCR scan; if avg angle > 2.0 degrees, rotate image back
   static Future<String> autoDeskew(String imagePath, OcrEngine engine) async {
     final firstScan = await engine.recognizeText(imagePath);

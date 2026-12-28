@@ -1,5 +1,7 @@
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:google_mlkit_barcode_scanning/google_mlkit_barcode_scanning.dart';
+import 'package:image/image.dart' as img;
 
 class CccdQrResult {
   final String? idNumber;
@@ -24,17 +26,56 @@ class CccdQrResult {
 }
 
 class CccdQrService {
-  final BarcodeScanner _scanner = BarcodeScanner(formats: [BarcodeFormat.qrCode]);
+  final BarcodeScanner _scanner = BarcodeScanner(formats: [BarcodeFormat.qrCode, BarcodeFormat.all]);
 
   Future<CccdQrResult?> extractFromIdCard(String imagePath) async {
     try {
       final inputImage = InputImage.fromFilePath(imagePath);
-      final barcodes = await _scanner.processImage(inputImage);
+      List<Barcode> barcodes = await _scanner.processImage(inputImage);
 
       debugPrint('CCCD QR COUNT: ${barcodes.length}');
 
       if (barcodes.isEmpty) {
-        debugPrint('CCCD QR: Không tìm thấy mã QR');
+        debugPrint('CCCD QR: Không tìm thấy, thử tiền xử lý ảnh...');
+        
+        final bytes = await File(imagePath).readAsBytes();
+        final original = img.decodeImage(bytes);
+        if (original != null) {
+          debugPrint('CCCD QR INPUT: ${original.width}x${original.height}');
+          
+          // Preprocess: Grayscale + contrast + resize if needed + quiet zone (border)
+          img.Image processed = img.grayscale(original);
+          processed = img.adjustColor(processed, contrast: 1.4);
+
+          if (processed.width < 800) {
+            processed = img.copyResize(processed, width: 800);
+          } else if (processed.width > 2000) {
+            processed = img.copyResize(processed, width: 1600);
+          }
+
+          // Add 24px white quiet zone border
+          final bordered = img.Image(width: processed.width + 48, height: processed.height + 48);
+          img.fill(bordered, color: img.ColorRgb8(255, 255, 255));
+          img.compositeImage(bordered, processed, dstX: 24, dstY: 24);
+
+          final tempPath = '${imagePath}_qr_prep.jpg';
+          final tempFile = File(tempPath);
+          await tempFile.writeAsBytes(img.encodeJpg(bordered, quality: 95));
+
+          final prepInputImage = InputImage.fromFilePath(tempPath);
+          barcodes = await _scanner.processImage(prepInputImage);
+          debugPrint('CCCD QR COUNT sau preprocessing: ${barcodes.length}');
+
+          try {
+            if (await tempFile.exists()) {
+              await tempFile.delete();
+            }
+          } catch (_) {}
+        }
+      }
+
+      if (barcodes.isEmpty) {
+        debugPrint('CCCD QR: Vẫn không tìm thấy mã QR sau preprocessing');
         return null;
       }
 

@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../../../core/constants/app_colors.dart';
@@ -540,6 +541,16 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
           ),
         );
       }
+    }
+
+    if (!await File(path).exists()) {
+      debugPrint('CCCD: File path không tồn tại: $path');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Lỗi: File ảnh không tồn tại. Vui lòng thử lại.')),
+        );
+      }
+      return null;
     }
 
     final cropped = await ImageCropper().cropImage(
