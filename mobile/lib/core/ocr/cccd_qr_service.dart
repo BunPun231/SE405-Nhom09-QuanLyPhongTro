@@ -86,27 +86,55 @@ class CccdQrService {
         final fullText = recognizedText.text;
         debugPrint('CCCD OCR FULL TEXT: $fullText');
 
-        final idNumber = RegExp(r'\b\d{12}\b').firstMatch(fullText)?.group(0);
-        final dob = OcrValidation.extractDateOfBirth(fullText);
-
-        String? fullName;
         final lines = fullText.split('\n');
-        for (int i = 0; i < lines.length - 1; i++) {
-          if (RegExp(r'(Họ và tên|Full name)', caseSensitive: false).hasMatch(lines[i])) {
-            final nextLine = lines[i + 1].trim();
-            if (nextLine.isNotEmpty && RegExp(r'^[A-ZÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ\s]+$').hasMatch(nextLine)) {
-              fullName = nextLine;
-              break;
+        
+        // idNumber: exact 12 digits or extract last 12 from 13+ digits
+        String? idNumber;
+        final dMatch = RegExp(r'\d{12}').firstMatch(fullText);
+        if (dMatch != null) {
+          idNumber = dMatch.group(0);
+        } else {
+          for (final line in lines) {
+            if (RegExp(r'(Số|No)', caseSensitive: false).hasMatch(line)) {
+              final digits = line.replaceAll(RegExp(r'\D'), '');
+              if (digits.length >= 12) {
+                idNumber = digits.substring(digits.length - 12);
+                break;
+              }
             }
           }
         }
 
+        final dob = OcrValidation.extractDateOfBirth(fullText);
+
+        // fullName: scan 1-3 lines after "Họ và tên"/"Full name", skip exclusions
+        String? fullName;
+        final excludePatterns = RegExp(r'(Quê quán|Place of origin|Địa chỉ|Ngày sinh|Date of birth|Giới tính|Giói tinh|Sex|CĂN CƯỚC|CÔNG DÂN|CỘNG HÒA|ĐỘC LẬP|VIỆT NAM|SOCIALIST|CITIZEN)', caseSensitive: false);
+        for (int i = 0; i < lines.length - 1; i++) {
+          if (RegExp(r'(Họ và tên|Full name)', caseSensitive: false).hasMatch(lines[i])) {
+            for (int j = i + 1; j <= (i + 3 < lines.length ? i + 3 : lines.length - 1); j++) {
+              final candidate = lines[j].trim();
+              if (candidate.isEmpty) continue;
+              if (excludePatterns.hasMatch(candidate)) continue;
+              if (RegExp(r'^[A-ZÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ]+(\s+[A-ZÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ]+)*$').hasMatch(candidate)) {
+                fullName = candidate;
+                break;
+              }
+            }
+            if (fullName != null) break;
+          }
+        }
+
+        // gender: prioritize female variants on line containing Giới tính/Sex/Giói tinh
         String? gender;
         for (final line in lines) {
-          if (RegExp(r'(Giới tính|Sex)', caseSensitive: false).hasMatch(line)) {
-            final genderMatch = RegExp(r'\b(Nam|Nữ|Nu)\b', caseSensitive: false).firstMatch(line);
-            if (genderMatch != null) {
-              gender = genderMatch.group(0);
+          if (RegExp(r'(Giới tính|Giói tinh|Sex)', caseSensitive: false).hasMatch(line)) {
+            if (RegExp(r'\b(Nữ|Nu|Nừ|Nử)\b', caseSensitive: false).hasMatch(line)) {
+              gender = 'Nữ';
+              break;
+            }
+            if (RegExp(r'\bNam\b', caseSensitive: false).hasMatch(line)) {
+              gender = 'Nam';
               break;
             }
           }

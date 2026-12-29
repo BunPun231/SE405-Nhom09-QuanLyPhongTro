@@ -517,18 +517,28 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
     final result = await qrService.extractFromIdCard(path);
     await qrService.dispose();
 
-    if (result != null && result.idNumber != null) {
+    bool filled = false;
+    if (result != null) {
       if (result.fullName != null && result.fullName!.isNotEmpty) {
         nameCtrl.text = result.fullName!;
+        filled = true;
       }
       if (result.idNumber != null && result.idNumber!.isNotEmpty) {
         idCardCtrl.text = result.idNumber!;
+        filled = true;
       }
-      if (mounted) {
+      if (filled && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Đã tự động điền thông tin từ mã QR CCCD.'),
+            content: Text('Đã tự động điền thông tin từ thẻ CCCD (QR / OCR).'),
             backgroundColor: AppColors.success,
+          ),
+        );
+      } else if (!filled && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Không thể đọc thông tin từ ảnh. Vui lòng nhập thủ công.'),
+            backgroundColor: AppColors.warning,
           ),
         );
       }
@@ -536,11 +546,15 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Không tìm thấy mã QR trên thẻ. Vui lòng nhập thông tin thủ công.'),
+            content: Text('Không tìm thấy thông tin trên thẻ. Vui lòng nhập thông tin thủ công.'),
             backgroundColor: AppColors.warning,
           ),
         );
       }
+    }
+
+    if (filled) {
+      return path;
     }
 
     if (!await File(path).exists()) {

@@ -171,13 +171,13 @@ class ImagePreprocessor {
     img.Image processed = gray;
     if (avgLuminance < 128) {
       processed = img.invert(gray);
+      processed = img.adjustColor(processed, contrast: 1.8);
     } else {
-      // Light background (water meter): increase contrast strongly to sharpen dim digits
-      processed = img.adjustColor(gray, contrast: 1.8);
+      // Light background (water meter): gentle contrast to prevent whiteout
+      processed = img.adjustColor(gray, contrast: 1.5);
     }
 
-    // 3. Thresholding / Contrast
-    final enhanced = img.adjustColor(processed, contrast: 1.8);
+    final enhanced = processed;
 
     final outputPath = imagePath.replaceAll(RegExp(r'\.(jpg|png|jpeg)$', caseSensitive: false), '_meter_nocrop.jpg');
     final outputFile = File(outputPath.endsWith('_meter_nocrop.jpg') ? outputPath : '${imagePath}_meter_nocrop.jpg');
