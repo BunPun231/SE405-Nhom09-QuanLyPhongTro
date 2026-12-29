@@ -1,5 +1,4 @@
-import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
-import 'ocr_validation.dart';
+import 'package:zxing2/qrcode.dart' hide BarcodeFormat;
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:google_mlkit_barcode_scanning/google_mlkit_barcode_scanning.dart';
@@ -14,6 +13,7 @@ class CccdQrResult {
   final String? address;
   final DateTime? issueDate;
   final String rawData;
+  final String? debugCropPath;
 
   CccdQrResult({
     this.idNumber,
@@ -24,189 +24,169 @@ class CccdQrResult {
     this.address,
     this.issueDate,
     required this.rawData,
+    this.debugCropPath,
   });
 }
 
 class CccdQrService {
   final BarcodeScanner _scanner = BarcodeScanner(formats: [BarcodeFormat.qrCode, BarcodeFormat.all]);
 
-  Future<CccdQrResult?> extractFromIdCard(String imagePath) async {
+    Future<CccdQrResult> extractFromIdCard(String imagePath) async {
     try {
       final inputImage = InputImage.fromFilePath(imagePath);
       List<Barcode> barcodes = await _scanner.processImage(inputImage);
 
       debugPrint('CCCD QR COUNT (Tầng 1): ${barcodes.length}');
 
-      // Tầng 2: Crop riêng góc trên bên phải (chứa QR) rồi quét lại
-      if (barcodes.isEmpty) {
-        debugPrint('CCCD QR (Tầng 2): Không tìm thấy ở tầng 1, thử crop góc trên bên phải...');
+      if (barcodes.isNotEmpty) {
+        final rawValue = barcodes.first.rawValue;
+        if (rawValue != null && rawValue.isNotEmpty) {
+          debugPrint('CCCD QR RAW (Tầng 1): $rawValue');
+          return _parseQrData(rawValue);
+        }
+      }
+
+      // Tầng 2: Crop góc trên bên phải, thử các biến thể gentler (1x và 2x, contrast 1.0 và 1.2, viền trắng 32px)
+      debugPrint('CCCD QR (Tầng 2): Không tìm thấy ở tầng 1, thử crop góc trên bên phải với biến thể 1x và 2x gentler...');
+      
+      final bytes = await File(imagePath).readAsBytes();
+      final original = img.decodeImage(bytes);
+      if (original != null) {
+        debugPrint('CCCD Image: ${original.width}x${original.height}');
+        final cropX = (original.width * 0.70).round();
+        const cropY = 0;
+        final cropW = (original.width * 0.30).round();
+        final cropH = (original.height * 0.40).round();
+        debugPrint('CCCD Crop: left=$cropX, top=$cropY, w=$cropW, h=$cropH');
         
-        final bytes = await File(imagePath).readAsBytes();
-        final original = img.decodeImage(bytes);
-        if (original != null) {
-          final cropX = (original.width * 0.70).round();
-          const cropY = 0;
-          final cropW = (original.width * 0.30).round();
-          final cropH = (original.height * 0.40).round();
-          
-          final qrCorner = img.copyCrop(original, x: cropX, y: cropY, width: cropW, height: cropH);
-          final scaled = img.copyResize(qrCorner, width: qrCorner.width * 3, height: qrCorner.height * 3);
-          
-          final gray = img.grayscale(scaled);
-          final contrasted = img.adjustColor(gray, contrast: 1.5); // contrast 150% (1.5)
-          
-          final bordered = img.Image(width: contrasted.width + 64, height: contrasted.height + 64);
-          img.fill(bordered, color: img.ColorRgb8(255, 255, 255));
-          img.compositeImage(bordered, contrasted, dstX: 32, dstY: 32);
+        final qrCorner = img.copyCrop(original, x: cropX, y: cropY, width: cropW, height: cropH);
+        
+        // Limit width max 1200px
+        final effectiveCropW = qrCorner.width > 1200 ? 1200 : qrCorner.width;
+        final effectiveCropH = (effectiveCropW / qrCorner.width * qrCorner.height).round();
+        final resizedCorner = effectiveCropW < qrCorner.width 
+            ? img.copyResize(qrCorner, width: effectiveCropW, height: effectiveCropH)
+            : qrCorner;
+        
+        // Variant 1x
+        final scaled1x = img.copyResize(resizedCorner, width: resizedCorner.width * 2, height: resizedCorner.height * 2);
+        final gray1x = img.grayscale(scaled1x);
+        final bordered1x = img.Image(width: gray1x.width + 64, height: gray1x.height + 64);
+        img.fill(bordered1x, color: img.ColorRgb8(255, 255, 255));
+        img.compositeImage(bordered1x, gray1x, dstX: 32, dstY: 32);
 
-          final tempCornerPath = '${imagePath}_qr_corner.jpg';
-          final tempFile = File(tempCornerPath);
-          await tempFile.writeAsBytes(img.encodeJpg(bordered, quality: 95));
+        final tempCornerPath = '${imagePath}_qr_corner.png';
+        final tempFile = File(tempCornerPath);
+        await tempFile.writeAsBytes(img.encodePng(bordered1x));
 
-          final cornerInputImage = InputImage.fromFilePath(tempCornerPath);
-          barcodes = await _scanner.processImage(cornerInputImage);
-          debugPrint('CCCD QR COUNT (Tầng 2): ${barcodes.length}');
+        // Variant 2x (contrast 1.2)
+        final scaled2x = img.copyResize(resizedCorner, width: resizedCorner.width * 3, height: resizedCorner.height * 3);
+        final gray2x = img.grayscale(scaled2x);
+        final contrasted2x = img.adjustColor(gray2x, contrast: 1.2);
+        final bordered2x = img.Image(width: contrasted2x.width + 64, height: contrasted2x.height + 64);
+        img.fill(bordered2x, color: img.ColorRgb8(255, 255, 255));
+        img.compositeImage(bordered2x, contrasted2x, dstX: 32, dstY: 32);
 
+
+        final reader = QRCodeReader();
+
+        // Helper function to decode zxing with binarizer
+        String? tryZxing(img.Image imgSource, String variantName, bool useGlobalHist) {
           try {
-            if (await tempFile.exists()) {
-              await tempFile.delete();
-            }
-          } catch (_) {}
-        }
-      }
-
-      // Tầng 3: Fallback sang Google ML Kit Text Recognition (OCR đọc chữ in trên CCCD)
-      if (barcodes.isEmpty) {
-        debugPrint('CCCD QR (Tầng 3): Không quét được QR ở Tầng 2, fallback sang Text Recognition (OCR)...');
-        
-        final textRecognizer = TextRecognizer(script: TextRecognitionScript.latin);
-        final recognizedText = await textRecognizer.processImage(inputImage);
-        await textRecognizer.close();
-
-        final fullText = recognizedText.text;
-        debugPrint('CCCD OCR FULL TEXT: $fullText');
-
-        final lines = fullText.split('\n');
-        
-        // idNumber: exact 12 digits or extract last 12 from 13+ digits
-        String? idNumber;
-        final dMatch = RegExp(r'\d{12}').firstMatch(fullText);
-        if (dMatch != null) {
-          idNumber = dMatch.group(0);
-        } else {
-          for (final line in lines) {
-            if (RegExp(r'(Số|No)', caseSensitive: false).hasMatch(line)) {
-              final digits = line.replaceAll(RegExp(r'\D'), '');
-              if (digits.length >= 12) {
-                idNumber = digits.substring(digits.length - 12);
-                break;
+            final width = imgSource.width;
+            final height = imgSource.height;
+            final luminances = Int32List(width * height);
+            for (int y = 0; y < height; y++) {
+              for (int x = 0; x < width; x++) {
+                final pixel = imgSource.getPixel(x, y);
+                luminances[y * width + x] = pixel.r.toInt();
               }
             }
-          }
-        }
-
-        final dob = OcrValidation.extractDateOfBirth(fullText);
-
-        // fullName: scan 1-3 lines after "Họ và tên"/"Full name", skip exclusions
-        String? fullName;
-        final excludePatterns = RegExp(r'(Quê quán|Place of origin|Địa chỉ|Ngày sinh|Date of birth|Giới tính|Giói tinh|Sex|CĂN CƯỚC|CÔNG DÂN|CỘNG HÒA|ĐỘC LẬP|VIỆT NAM|SOCIALIST|CITIZEN)', caseSensitive: false);
-        for (int i = 0; i < lines.length - 1; i++) {
-          if (RegExp(r'(Họ và tên|Full name)', caseSensitive: false).hasMatch(lines[i])) {
-            for (int j = i + 1; j <= (i + 3 < lines.length ? i + 3 : lines.length - 1); j++) {
-              final candidate = lines[j].trim();
-              if (candidate.isEmpty) continue;
-              if (excludePatterns.hasMatch(candidate)) continue;
-              if (RegExp(r'^[A-ZÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ]+(\s+[A-ZÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ]+)*$').hasMatch(candidate)) {
-                fullName = candidate;
-                break;
-              }
+            final source = RGBLuminanceSource(width, height, luminances);
+            final binarizer = useGlobalHist 
+                ? GlobalHistogramBinarizer(source) 
+                : HybridBinarizer(source);
+            final bitmap = BinaryBitmap(binarizer);
+            final result = reader.decode(bitmap);
+            if (result.text.isNotEmpty) {
+              debugPrint('CCCD QR SUCCESS VIA ZXING2 [$variantName]: ${result.text}');
+              return result.text;
             }
-            if (fullName != null) break;
+          } catch (e) {
+            debugPrint('CCCD QR zxing2 [$variantName] failed: $e');
           }
+          return null;
         }
 
-        // gender: prioritize female variants on line containing Giới tính/Sex/Giói tinh
-        String? gender;
-        for (final line in lines) {
-          if (RegExp(r'(Giới tính|Giói tinh|Sex)', caseSensitive: false).hasMatch(line)) {
-            if (RegExp(r'\b(Nữ|Nu|Nừ|Nử)\b', caseSensitive: false).hasMatch(line)) {
-              gender = 'Nữ';
-              break;
-            }
-            if (RegExp(r'\bNam\b', caseSensitive: false).hasMatch(line)) {
-              gender = 'Nam';
-              break;
-            }
-          }
-        }
+        // Thử lần lượt các biến thể
+        String? qrText = tryZxing(bordered1x, 'HybridBinarizer-1x', false);
+        qrText ??= tryZxing(bordered1x, 'GlobalHistogramBinarizer-1x', true);
+        qrText ??= tryZxing(bordered2x, 'HybridBinarizer-2x', false);
+        qrText ??= tryZxing(bordered2x, 'GlobalHistogramBinarizer-2x', true);
 
-        if (idNumber != null || fullName != null) {
-          debugPrint('CCCD OCR SUCCESS: id=$idNumber, name=$fullName, dob=$dob, gender=$gender');
-          return CccdQrResult(
-            idNumber: idNumber,
-            fullName: fullName,
-            dateOfBirth: dob,
-            gender: gender,
-            rawData: 'OCR_FALLBACK: $fullText',
-          );
-        }
-
-        debugPrint('CCCD OCR: Không trích xuất được thông tin từ Text Recognition');
-        return null;
-      }
-
-      final rawValue = barcodes.first.rawValue;
-      if (rawValue == null || rawValue.isEmpty) return null;
-
-      debugPrint('CCCD QR RAW: $rawValue');
-
-      // Format: Số CCCD | Số CMND cũ | Họ tên | Ngày sinh (ddMMyyyy) | Giới tính | Địa chỉ | Ngày cấp (ddMMyyyy)
-      final parts = rawValue.split('|');
-      if (parts.length < 6) return CccdQrResult(rawData: rawValue);
-
-      final idNumber = parts[0].trim();
-      final oldIdNumber = parts.length > 1 ? parts[1].trim() : null;
-      final fullName = parts.length > 2 ? parts[2].trim() : null;
-
-      DateTime? dob;
-      if (parts.length > 3 && parts[3].trim().length == 8) {
-        final dobStr = parts[3].trim();
-        final day = int.tryParse(dobStr.substring(0, 2));
-        final month = int.tryParse(dobStr.substring(2, 4));
-        final year = int.tryParse(dobStr.substring(4, 8));
-        if (day != null && month != null && year != null) {
-          dob = DateTime(year, month, day);
+        if (qrText != null) {
+          return _parseQrData(qrText, debugCropPath: tempCornerPath);
         }
       }
 
-      final gender = parts.length > 4 ? parts[4].trim() : null;
-      final address = parts.length > 5 ? parts[5].trim() : null;
-
-      DateTime? issueDate;
-      if (parts.length > 6 && parts[6].trim().length == 8) {
-        final dateStr = parts[6].trim();
-        final day = int.tryParse(dateStr.substring(0, 2));
-        final month = int.tryParse(dateStr.substring(2, 4));
-        final year = int.tryParse(dateStr.substring(4, 8));
-        if (day != null && month != null && year != null) {
-          issueDate = DateTime(year, month, day);
-        }
-      }
-
-      return CccdQrResult(
-        idNumber: idNumber.isNotEmpty ? idNumber : null,
-        oldIdNumber: oldIdNumber?.isNotEmpty == true ? oldIdNumber : null,
-        fullName: fullName?.isNotEmpty == true ? fullName : null,
-        dateOfBirth: dob,
-        gender: gender?.isNotEmpty == true ? gender : null,
-        address: address?.isNotEmpty == true ? address : null,
-        issueDate: issueDate,
-        rawData: rawValue,
-      );
+      debugPrint('CCCD QR: Không đọc được mã QR trên CCCD. Vui lòng chụp rõ nét góc trên bên phải thẻ hoặc nhập thông tin thủ công.');
+      return CccdQrResult(rawData: '', debugCropPath: '${imagePath}_qr_corner.png');
     } catch (e) {
       debugPrint('CCCD QR Error: $e');
-      return null;
+      return CccdQrResult(rawData: '', debugCropPath: null);
     }
+  }
+
+  CccdQrResult _parseQrData(String rawData, {String? debugCropPath}) {
+    final parts = rawData.split('|');
+    if (parts.length < 6) return CccdQrResult(rawData: rawData, debugCropPath: debugCropPath);
+
+    final idNumber = parts[0].trim();
+    final oldIdNumber = parts.length > 1 ? parts[1].trim() : null;
+    final fullName = parts.length > 2 ? parts[2].trim() : null;
+
+    DateTime? dob;
+    if (parts.length > 3) {
+      dob = _parseDateFlexible(parts[3].trim());
+    }
+
+    final gender = parts.length > 4 ? parts[4].trim() : null;
+    final address = parts.length > 5 ? parts[5].trim() : null;
+
+    DateTime? issueDate;
+    if (parts.length > 6) {
+      issueDate = _parseDateFlexible(parts[6].trim());
+    }
+
+    return CccdQrResult(
+      idNumber: idNumber.isNotEmpty ? idNumber : null,
+      oldIdNumber: oldIdNumber?.isNotEmpty == true ? oldIdNumber : null,
+      fullName: fullName?.isNotEmpty == true ? fullName : null,
+      dateOfBirth: dob,
+      gender: gender?.isNotEmpty == true ? gender : null,
+      address: address?.isNotEmpty == true ? address : null,
+      issueDate: issueDate,
+      rawData: rawData,
+      debugCropPath: debugCropPath,
+    );
+  }
+
+  DateTime? _parseDateFlexible(String raw) {
+    try {
+      if (raw.contains('/')) {
+        final p = raw.split('/');
+        if (p.length == 3) {
+          return DateTime(int.parse(p[2]), int.parse(p[1]), int.parse(p[0]));
+        }
+      } else if (raw.length == 8) {
+        return DateTime(
+          int.parse(raw.substring(4, 8)),
+          int.parse(raw.substring(2, 4)),
+          int.parse(raw.substring(0, 2)),
+        );
+      }
+    } catch (_) {}
+    return null;
   }
 
   Future<void> dispose() async {

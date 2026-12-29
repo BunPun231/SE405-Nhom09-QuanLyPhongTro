@@ -22,13 +22,14 @@ void main() {
   });
 
   group('OcrValidation.isValidMeterReading', () {
-    test('chấp nhận 4-7 chữ số', () {
+    test('chấp nhận 3-7 chữ số', () {
+      expect(OcrValidation.isValidMeterReading('123'), isTrue);
       expect(OcrValidation.isValidMeterReading('1234'), isTrue);
       expect(OcrValidation.isValidMeterReading('1234567'), isTrue);
     });
 
-    test('từ chối ngoài khoảng 4-7', () {
-      expect(OcrValidation.isValidMeterReading('123'), isFalse);
+    test('từ chối ngoài khoảng 3-7', () {
+      expect(OcrValidation.isValidMeterReading('12'), isFalse);
       expect(OcrValidation.isValidMeterReading('12345678'), isFalse);
       expect(OcrValidation.isValidMeterReading(''), isFalse);
     });

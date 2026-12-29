@@ -517,41 +517,90 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
     final result = await qrService.extractFromIdCard(path);
     await qrService.dispose();
 
-    bool filled = false;
-    if (result != null) {
-      if (result.fullName != null && result.fullName!.isNotEmpty) {
-        nameCtrl.text = result.fullName!;
-        filled = true;
-      }
-      if (result.idNumber != null && result.idNumber!.isNotEmpty) {
-        idCardCtrl.text = result.idNumber!;
-        filled = true;
-      }
-      if (filled && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Đã tự động điền thông tin từ thẻ CCCD (QR / OCR).'),
-            backgroundColor: AppColors.success,
+    if (result.idNumber == null && result.fullName == null) {
+      if (mounted && result.debugCropPath != null) {
+        final debugFile = File(result.debugCropPath!);
+        final fileSizeKB = debugFile.existsSync() 
+            ? (debugFile.lengthSync() / 1024).toStringAsFixed(1)
+            : '0.0';
+        
+        await showDialog(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Không đọc được mã QR'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    'Không đọc được mã QR trên CCCD. Vui lòng:\n'
+                    '• Chụp rõ nét góc trên bên phải thẻ\n'
+                    '• Hoặc nhập thông tin thủ công',
+                    style: TextStyle(fontSize: 14),
+                  ),
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Vùng đã quét (để kiểm tra):',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 8),
+                  GestureDetector(
+                    onTap: () {
+                      showDialog(
+                        context: ctx,
+                        builder: (_) => Dialog(
+                          child: InteractiveViewer(
+                            child: Image.file(debugFile),
+                          ),
+                        ),
+                      );
+                    },
+                    child: Image.file(
+                      debugFile,
+                      height: 150,
+                      fit: BoxFit.contain,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Kích thước: $fileSizeKB KB',
+                    style: const TextStyle(fontSize: 11, color: Colors.grey),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Đóng'),
+              ),
+            ],
           ),
         );
-      } else if (!filled && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Không thể đọc thông tin từ ảnh. Vui lòng nhập thủ công.'),
-            backgroundColor: AppColors.warning,
-          ),
-        );
       }
-    } else {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Không tìm thấy thông tin trên thẻ. Vui lòng nhập thông tin thủ công.'),
-            backgroundColor: AppColors.warning,
-          ),
-        );
-      }
+      return null;
     }
+
+    bool filled = false;
+    if (result.fullName != null && result.fullName!.isNotEmpty) {
+      nameCtrl.text = result.fullName!;
+      filled = true;
+    }
+    if (result.idNumber != null && result.idNumber!.isNotEmpty) {
+      idCardCtrl.text = result.idNumber!;
+      filled = true;
+    }
+
+    if (filled && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Đã tự động điền thông tin từ thẻ CCCD (QR).'),
+          backgroundColor: AppColors.success,
+        ),
+      );
+    }
+
+    if (!filled) return null;
 
     if (filled) {
       return path;

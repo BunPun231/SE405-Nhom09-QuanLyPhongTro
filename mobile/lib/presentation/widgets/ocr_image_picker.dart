@@ -56,8 +56,7 @@ Future<String?> pickImagePath(BuildContext context) async {
   if (source == null) return null;
   final picked = await ImagePicker().pickImage(
     source: source,
-    imageQuality: 95,
-    maxWidth: 2400,
+    imageQuality: 100,
   );
   return picked?.path;
 }

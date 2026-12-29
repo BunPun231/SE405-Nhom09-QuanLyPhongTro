@@ -62,7 +62,7 @@ class OcrValidation {
 
   /// A valid meter reading has 4..7 digits
   static bool isValidMeterReading(String digits) {
-    return digits.length >= 4 && digits.length <= 7;
+    return digits.length >= 3 && digits.length <= 7;
   }
 
   /// Check if line contains technical specification keywords for water/electricity meters

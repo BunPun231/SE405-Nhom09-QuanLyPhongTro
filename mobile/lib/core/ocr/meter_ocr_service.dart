@@ -62,7 +62,7 @@ class MeterOcrService {
     // Nếu OCR fail hoàn toàn nhưng YOLO có đọc được digits với conf >= 0.50 và length 4-6, fallback về YOLO
     if (result.reading == null && 
         yoloResult.digitsText.isNotEmpty && 
-        yoloResult.digitsText.length >= 4 && 
+        yoloResult.digitsText.length >= 3 && 
         yoloResult.digitsText.length <= 6 && 
         yoloResult.confidence >= 0.50) {
       final val = double.tryParse(yoloResult.digitsText);

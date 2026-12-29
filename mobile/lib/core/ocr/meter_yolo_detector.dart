@@ -47,11 +47,11 @@ class MeterYoloDetector {
     if (_isInitialized && _interpreter != null) return;
     try {
       final options = InterpreterOptions()..threads = 4;
-      _interpreter = await Interpreter.fromAsset('assets/models/meter_yolov8n.tflite', options: options);
+      _interpreter = await Interpreter.fromAsset('assets/models/best.tflite', options: options);
       
       final inputTensor = _interpreter!.getInputTensor(0);
       final outputTensor = _interpreter!.getOutputTensor(0);
-      debugPrint('YOLO MODEL LOADED: inputShape=${inputTensor.shape}, outputShape=${outputTensor.shape}');
+      debugPrint('YOLO MODEL LOADED: assets/models/best.tflite (inputShape=${inputTensor.shape}, outputShape=${outputTensor.shape})');
 
       _isInitialized = true;
     } catch (e) {
@@ -159,7 +159,8 @@ class MeterYoloDetector {
 
       // Parse detections from [1, 16, 8400]
       final List<DetectedObject> rawDetections = [];
-      const confThreshold = 0.30;
+      const defaultConfThreshold = 0.30;
+      const digitConfThreshold = 0.25;
 
       for (int i = 0; i < anchors; i++) {
         var xc = outputBuffer[0][0][i];
@@ -187,7 +188,7 @@ class MeterYoloDetector {
           }
         }
 
-        if (maxClassScore >= confThreshold) {
+        if (maxClassScore >= (bestClassId < 10 ? digitConfThreshold : defaultConfThreshold)) {
           final x1Box = xc - w / 2;
           final y1Box = yc - h / 2;
           
@@ -215,6 +216,9 @@ class MeterYoloDetector {
       }
 
       final filteredDetections = _applyNms(rawDetections);
+      for (final d in filteredDetections) {
+        debugPrint('[YOLOv8] Detected: label=${d.className}, conf=${d.confidence.toStringAsFixed(2)}, bbox=(${d.boundingBox.left.toStringAsFixed(1)}, ${d.boundingBox.top.toStringAsFixed(1)}, ${d.boundingBox.width.toStringAsFixed(1)}, ${d.boundingBox.height.toStringAsFixed(1)})');
+      }
       return _processDetections(filteredDetections, origWidth, origHeight);
 
     } catch (e) {

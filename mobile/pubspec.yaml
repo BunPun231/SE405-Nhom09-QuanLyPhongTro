@@ -22,6 +22,7 @@ dependencies:
   image: ^4.1.7
   intl: ^0.20.3
   image_picker: ^1.2.4
+  zxing2: ^0.2.3
 
 dev_dependencies:
   flutter_test:
@@ -33,5 +34,6 @@ flutter:
   assets:
     - assets/models/mobile_face_net.tflite
     - assets/models/ghostfacenet.tflite
-    - assets/models/meter_yolov8n.tflite
+    - assets/models/best.tflite
+    - assets/models/labels.txt
 
