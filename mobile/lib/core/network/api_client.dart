@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../offline/face_store.dart';
 import '../offline/gate_scans.dart';
+import '../offline/local_cipher.dart';
 import '../offline/offline_cache.dart';
 import '../offline/outbox.dart';
 import 'api_exception.dart';
@@ -29,6 +30,7 @@ class ApiClient {
 
   static const String _tenantHeader = 'X-Tenant-Id';
   static const String _offlineOwnerKey = 'offline_cache_owner';
+  static const String _refreshTokenKey = 'refresh_token';
   static const Duration _timeout = Duration(seconds: 30);
 
   /// Đã có bản lưu offline thì chỉ chờ chừng này rồi hiện bản lưu (mạng yếu).
@@ -36,6 +38,10 @@ class ApiClient {
   static Duration offlineFallbackTimeout = const Duration(seconds: 5);
 
   static String? _accessToken;
+
+  /// Dùng để tự gia hạn phiên khi [_accessToken] hết hạn (xem [_renew]).
+  static String? _refreshToken;
+  static Future<bool>? _renewing;
   static String? _tenantId;
   static String? _userId;
   static int _session = 0;
@@ -54,6 +60,8 @@ class ApiClient {
     _tenantId = prefs.getString('tenant_id');
     _userId = prefs.getString('user_id');
     _userId ??= _userIdFromToken(_accessToken);
+    final sealed = prefs.getString(_refreshTokenKey);
+    _refreshToken = sealed == null ? null : await LocalCipher.shared.decrypt(sealed);
     await OfflineCache.init();
     await Outbox.init();
     await Outbox.refresh();
@@ -61,15 +69,15 @@ class ApiClient {
 
   static Future<void> setSession({
     required String accessToken,
+    String? refreshToken,
     String? tenantId,
     String? userId,
   }) async {
-    _accessToken = accessToken;
     _tenantId = tenantId;
     _userId = userId;
     sessionExpired.value = false;
+    await _saveTokens(accessToken, refreshToken);
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('access_token', accessToken);
     if (tenantId != null) {
       await prefs.setString('tenant_id', tenantId);
     } else {
@@ -92,9 +100,98 @@ class ApiClient {
     await Outbox.refresh();
   }
 
+  static Future<void> _saveTokens(String accessToken, String? refreshToken) async {
+    _accessToken = accessToken;
+    _refreshToken = refreshToken;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('access_token', accessToken);
+    String? sealed;
+    if (refreshToken != null) {
+      try {
+        sealed = await LocalCipher.shared.encrypt(refreshToken);
+      } catch (e) {
+        // Máy không giữ được khóa: không ghi bản rõ, chỉ tự gia hạn được đến khi tắt app.
+        debugPrint('[SESSION] Không lưu được mã gia hạn: $e');
+      }
+      // Đã đăng xuất hoặc đổi phiên trong lúc mã hóa thì không ghi lại.
+      if (_refreshToken != refreshToken) return;
+    }
+    if (sealed != null) {
+      await prefs.setString(_refreshTokenKey, sealed);
+    } else {
+      await prefs.remove(_refreshTokenKey);
+    }
+  }
+
+  /// Gửi request cần đăng nhập. Phiên hết hạn (401) thì tự gia hạn rồi gửi lại một lần;
+  /// máy chủ từ chối ngay ở lớp xác thực nên lần đầu chưa có tác dụng gì.
+  /// [send] phải tạo request mới (kèm header mới) mỗi lần được gọi.
+  static Future<http.Response> _authed(
+    String endpoint,
+    Future<http.Response> Function() send,
+  ) async {
+    final token = _accessToken;
+    final session = _session;
+    final response = await send();
+    if (response.statusCode != 401 ||
+        token == null ||
+        token.isEmpty ||
+        endpoint.startsWith('/api/public/')) {
+      return response;
+    }
+    // Request khác có thể vừa gia hạn xong: chỉ cần gửi lại với token mới.
+    final renewed = _session == session && (_accessToken != token || await _renew());
+    // Đã đăng xuất hoặc đổi tài khoản trong lúc chờ: không đụng tới phiên mới.
+    if (_session != session) {
+      throw const ApiException(ApiMessages.sessionExpired, statusCode: 401);
+    }
+    return renewed ? await send() : response;
+  }
+
+  /// Nhiều request cùng hết hạn thì chỉ gia hạn một lần. false: máy chủ từ chối, phải đăng
+  /// nhập lại. Mất mạng hoặc máy chủ lỗi thì ném ra và giữ nguyên phiên.
+  static Future<bool> _renew() {
+    final running = _renewing;
+    if (running != null) return running;
+    late final Future<bool> renewal;
+    renewal = _requestRenewal().whenComplete(() {
+      if (identical(_renewing, renewal)) _renewing = null;
+    });
+    return _renewing = renewal;
+  }
+
+  static Future<bool> _requestRenewal() async {
+    final refreshToken = _refreshToken;
+    if (refreshToken == null) return false;
+    final session = _session;
+    // Không kèm Authorization: token cũ đã hết hạn sẽ bị chặn trước khi tới API gia hạn.
+    final response = await _send(() => _postRefreshToken('refresh', refreshToken));
+    if (_session != session) return false;
+    if (response.statusCode == 401 || response.statusCode == 403) return false;
+    if (response.statusCode < 200 || response.statusCode >= 300) throw _errorFrom(response);
+    final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+    final data = decoded is Map ? decoded['data'] : null;
+    final accessToken = data is Map ? data['accessToken'] : null;
+    if (accessToken is! String || accessToken.isEmpty) throw const ApiException(ApiMessages.unknown);
+    final next = (data as Map)['refreshToken'];
+    await _saveTokens(accessToken, next is String && next.isNotEmpty ? next : refreshToken);
+    return true;
+  }
+
+  static Future<http.Response> _postRefreshToken(String action, String refreshToken) => http.post(
+        Uri.parse('$baseUrl/api/public/auth/$action'),
+        headers: const {'Content-Type': 'application/json', 'Accept': 'application/json'},
+        body: jsonEncode({'refreshToken': refreshToken}),
+      );
+
   /// Người dùng tự đăng xuất: xóa phiên và toàn bộ bản lưu offline trên máy.
   static Future<void> logout() async {
     sessionExpired.value = false;
+    final refreshToken = _refreshToken;
+    if (refreshToken != null) {
+      // Hủy phiên trên máy chủ nếu có mạng. Không chờ: mất mạng vẫn đăng xuất được ngay.
+      _postRefreshToken('logout', refreshToken).then((_) {}, onError: (_) {}).ignore();
+    }
     await _clearSession();
     // Bản lưu offline có dữ liệu khách thuê, hóa đơn: không để lại cho người dùng sau.
     await OfflineCache.clear();
@@ -106,10 +203,13 @@ class ApiClient {
   static Future<void> _clearSession() async {
     _session++;
     _accessToken = null;
+    _refreshToken = null;
+    _renewing = null;
     _tenantId = null;
     _userId = null;
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('access_token');
+    await prefs.remove(_refreshTokenKey);
     await prefs.remove('tenant_id');
     await prefs.remove('user_id');
     await prefs.remove('user_role');
@@ -256,9 +356,12 @@ class ApiClient {
     final session = _session;
     // Chỉ lượt tải sẵn mới hỏi theo ETag: bản lưu đã bỏ CCCD nên không trả cho màn hình khi đang có mạng.
     final etag = quiet != null && hasCopy ? await OfflineCache.etagOf(key) : null;
-    final request = http.get(
-      uri,
-      headers: _buildHeaders({...?headers, if (etag != null) 'If-None-Match': etag}),
+    final request = _authed(
+      endpoint,
+      () => http.get(
+        uri,
+        headers: _buildHeaders({...?headers, if (etag != null) 'If-None-Match': etag}),
+      ),
     );
 
     http.Response response;
@@ -318,13 +421,16 @@ class ApiClient {
         queryParameters: params.map((k, v) => MapEntry(k, v.toString())),
       );
     }
-    final response = await _send(
-      () => http.post(
-        uri,
-        headers: _buildHeaders(headers),
-        body: body != null ? jsonEncode(body) : null,
+    final response = await _authed(
+      endpoint,
+      () => _send(
+        () => http.post(
+          uri,
+          headers: _buildHeaders(headers),
+          body: body != null ? jsonEncode(body) : null,
+        ),
+        timeout: timeout,
       ),
-      timeout: timeout,
     );
     return _processResponse(response);
   }
@@ -335,11 +441,14 @@ class ApiClient {
     Map<String, String>? headers,
   }) async {
     final uri = Uri.parse('$baseUrl$endpoint');
-    final response = await _send(() => http.put(
-          uri,
-          headers: _buildHeaders(headers),
-          body: body != null ? jsonEncode(body) : null,
-        ));
+    final response = await _authed(
+      endpoint,
+      () => _send(() => http.put(
+            uri,
+            headers: _buildHeaders(headers),
+            body: body != null ? jsonEncode(body) : null,
+          )),
+    );
     return _processResponse(response);
   }
 
@@ -349,11 +458,14 @@ class ApiClient {
     Map<String, String>? headers,
   }) async {
     final uri = Uri.parse('$baseUrl$endpoint');
-    final response = await _send(() => http.patch(
-          uri,
-          headers: _buildHeaders(headers),
-          body: body != null ? jsonEncode(body) : null,
-        ));
+    final response = await _authed(
+      endpoint,
+      () => _send(() => http.patch(
+            uri,
+            headers: _buildHeaders(headers),
+            body: body != null ? jsonEncode(body) : null,
+          )),
+    );
     return _processResponse(response);
   }
 
@@ -362,7 +474,10 @@ class ApiClient {
     Map<String, String>? headers,
   }) async {
     final uri = Uri.parse('$baseUrl$endpoint');
-    final response = await _send(() => http.delete(uri, headers: _buildHeaders(headers)));
+    final response = await _authed(
+      endpoint,
+      () => _send(() => http.delete(uri, headers: _buildHeaders(headers))),
+    );
     return _processResponse(response);
   }
 
@@ -373,14 +488,26 @@ class ApiClient {
     List<http.MultipartFile>? files,
     Duration timeout = const Duration(seconds: 90),
   }) async {
-    final response = await _send(() async {
+    // MultipartFile chỉ đọc được một lần: giữ sẵn bytes để gửi lại được sau khi gia hạn phiên.
+    final parts = [
+      for (final file in files ?? const <http.MultipartFile>[])
+        (file: file, bytes: await file.finalize().toBytes()),
+    ];
+    final response = await _authed(endpoint, () => _send(() async {
       final request = http.MultipartRequest('POST', Uri.parse('$baseUrl$endpoint'));
       // Content-Type (kèm boundary) do MultipartRequest tự đặt.
       request.headers.addAll(_buildHeaders()..remove('Content-Type'));
       if (fields != null) request.fields.addAll(fields);
-      if (files != null) request.files.addAll(files);
+      for (final part in parts) {
+        request.files.add(http.MultipartFile.fromBytes(
+          part.file.field,
+          part.bytes,
+          filename: part.file.filename,
+          contentType: part.file.contentType,
+        ));
+      }
       return http.Response.fromStream(await request.send());
-    }, timeout: timeout);
+    }, timeout: timeout));
     return _processResponse(response);
   }
 
@@ -395,8 +522,10 @@ class ApiClient {
         queryParameters: params.map((k, v) => MapEntry(k, v.toString())),
       );
     }
-    final headers = _buildHeaders({'Accept': '*/*'});
-    final response = await _send(() => http.get(uri, headers: headers));
+    final response = await _authed(
+      endpoint,
+      () => _send(() => http.get(uri, headers: _buildHeaders({'Accept': '*/*'}))),
+    );
     if (response.statusCode < 200 || response.statusCode >= 300) {
       // Tái dùng cách đọc thông báo lỗi JSON của backend (kể cả 401).
       _processResponse(response);

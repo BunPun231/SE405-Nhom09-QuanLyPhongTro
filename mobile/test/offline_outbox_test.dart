@@ -568,6 +568,33 @@ void main() {
       // testWidgets tự báo lỗi nếu còn hẹn giờ treo.
     });
 
+    testWidgets('mất mạng thì cảnh báo trước khi đăng xuất, kể cả khi không còn mục chờ', (tester) async {
+      bigView(tester);
+      final s = _Server();
+      await s.use(() async {
+        await tester.pumpWidget(const MaterialApp(home: MainNavigationScreen(initialRole: UserRole.tenant)));
+        await settle(tester);
+        s.online = false;
+        OfflineStatus.showingCache(DateTime.now());
+        tester.widget<MobileHeader>(find.byType(MobileHeader)).onOpenMenu();
+        await settle(tester);
+        final logout = tester.widget<MobileMenuDrawer>(find.byType(MobileMenuDrawer)).onLogout!;
+        logout();
+        await settle(tester);
+        expect(find.text('Đang không có mạng'), findsOneWidget);
+        expect(find.textContaining('phải có mạng mới đăng nhập lại được'), findsOneWidget);
+        await tester.tap(find.text('Ở lại'));
+        await settle(tester);
+        expect(ApiClient.accessToken, isNotNull);
+
+        logout();
+        await settle(tester);
+        await tester.tap(find.text('Vẫn đăng xuất'));
+        await settle(tester);
+        expect(ApiClient.accessToken, isNull);
+      });
+    });
+
     testWidgets('mở app gửi được mục chờ thì báo số mục; đăng xuất thì hỏi trước', (tester) async {
       bigView(tester);
       final s = _Server();
