@@ -445,8 +445,17 @@ class _ManagerInvoicesScreenState extends State<ManagerInvoicesScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('${inv.roomLabel} · #${inv.id}',
-                              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: InvoiceTones.heading)),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 2,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text('${inv.roomLabel} · #${inv.id}',
+                                  style: const TextStyle(
+                                      fontSize: 15, fontWeight: FontWeight.w700, color: InvoiceTones.heading)),
+                              InvoiceTypeTag(inv),
+                            ],
+                          ),
                           const SizedBox(height: 2),
                           Text(
                             '${formatBillingMonth(inv.billingMonth)}'

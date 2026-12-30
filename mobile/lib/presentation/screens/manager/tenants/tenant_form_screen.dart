@@ -176,6 +176,8 @@ class _TenantFormScreenState extends State<TenantFormScreen> {
       if (widget.isEditing) {
         final body = ResidentService.buildUpdateBody(
           original: widget.editing!,
+          fullName: _name.text,
+          idCardNumber: _idCard.text,
           phone: _phone.text,
           email: _email.text,
           notes: _notes.text,
@@ -310,7 +312,7 @@ class _TenantFormScreenState extends State<TenantFormScreen> {
       ];
 
   List<Widget> _editSections() => [
-        _step(1, 'Thông tin liên hệ', 'Có thể sửa số điện thoại, email và ghi chú.',
+        _step(1, 'Thông tin cá nhân', 'Các ô có dấu * là bắt buộc.',
             _personalFields(editing: true)),
         _step(2, 'Ảnh đại diện và ảnh CCCD', 'Chỉ chọn ảnh nếu muốn thay ảnh cũ.',
             Column(children: [
@@ -468,29 +470,20 @@ class _TenantFormScreenState extends State<TenantFormScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (editing) ...[
-          _lockedField('Họ và tên', _name.text),
-          const SizedBox(height: 12),
-          _lockedField('Số CCCD', _idCard.text.isEmpty ? '—' : _idCard.text),
-          const SizedBox(height: 8),
-          _infoNote(Icons.info_outline_rounded,
-              'Họ tên và số CCCD là thông tin pháp lý, không sửa trực tiếp được. '
-              'Cần yêu cầu chỉnh sửa (kèm giấy tờ) để được duyệt.',
-              tone: TenantTone.amber),
-          const SizedBox(height: 16),
-        ] else ...[
-          _input(_name, 'Họ và tên *', Icons.person_outline,
-              hint: 'Nguyễn Văn A',
-              validator: ResidentValidators.fullName,
-              capitalization: TextCapitalization.words),
-          const SizedBox(height: 14),
-          _input(_idCard, 'Số CCCD *', Icons.badge_outlined,
-              hint: '12 chữ số',
-              validator: ResidentValidators.idCard,
-              keyboard: TextInputType.number,
-              formatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(12)]),
-          const SizedBox(height: 14),
-        ],
+        _input(_name, 'Họ và tên *', Icons.person_outline,
+            hint: 'Nguyễn Văn A',
+            validator: ResidentValidators.fullName,
+            capitalization: TextCapitalization.words),
+        const SizedBox(height: 14),
+        _input(_idCard, 'Số CCCD *', Icons.badge_outlined,
+            hint: '12 chữ số',
+            // Hồ sơ cũ có thể lưu số CMND 9 số: chỉ kiểm tra khi số bị đổi.
+            validator: (v) => editing && (v ?? '').trim() == (widget.editing!.idCardNumber ?? '')
+                ? null
+                : ResidentValidators.idCard(v),
+            keyboard: TextInputType.number,
+            formatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(12)]),
+        const SizedBox(height: 14),
         _input(_phone, 'Số điện thoại *', Icons.phone_outlined,
             hint: '0901234567',
             validator: ResidentValidators.phone,
@@ -600,35 +593,6 @@ class _TenantFormScreenState extends State<TenantFormScreen> {
               ? 'Chưa có hợp đồng nào đang mở. Nếu khách thuê phòng mới, hãy lưu hồ sơ rồi lập hợp đồng ở mục Hợp đồng.'
               : 'Nếu khách thuê phòng mới (chưa có hợp đồng), hãy để "Chưa gắn phòng" rồi lập hợp đồng ở mục Hợp đồng.',
           style: const TextStyle(fontSize: 13, color: AppColors.textSecondaryLight, height: 1.4),
-        ),
-      ],
-    );
-  }
-
-  Widget _lockedField(String label, String value) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _label(label),
-        const SizedBox(height: 6),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-          decoration: BoxDecoration(
-            color: const Color(0xFFF1F5F9),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: AppColors.borderLight),
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(value,
-                    style: const TextStyle(
-                        fontSize: 15, fontWeight: FontWeight.w600, color: Color(0xFF334155))),
-              ),
-              const Icon(Icons.lock_outline_rounded, size: 18, color: AppColors.textSecondaryLight),
-            ],
-          ),
         ),
       ],
     );
