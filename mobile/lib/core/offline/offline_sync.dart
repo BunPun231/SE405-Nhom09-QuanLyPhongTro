@@ -12,7 +12,7 @@ import 'offline_prefetch.dart';
 class OfflineSync with WidgetsBindingObserver {
   OfflineSync(this.role);
 
-  static const probeEvery = Duration(seconds: 30);
+  static const probeEvery = Duration(seconds: 10);
   static const probePath = '/api/v1/users/profile';
 
   final UserRole role;

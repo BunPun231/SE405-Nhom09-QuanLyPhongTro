@@ -3,13 +3,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../../core/constants/app_colors.dart';
+import '../../../core/offline/offline_cache.dart';
 import '../../../core/offline/offline_writes.dart';
 import '../../../core/offline/outbox.dart';
 import '../../../core/services/contract_service.dart';
 import '../../../core/services/meter_reading_service.dart';
 import '../../../core/services/motel_service.dart';
 import '../../../core/services/service_service.dart';
-import '../../widgets/outbox_list.dart';
 import 'meter/meter_history_view.dart';
 import 'meter/meter_room_sheet.dart';
 import 'meter/meter_submit_screen.dart';
@@ -35,18 +35,45 @@ class _TenantUtilityReadingScreenState extends State<TenantUtilityReadingScreen>
   String? _error;
   late String _monthKey;
   StreamSubscription<OutboxItem>? _sentSub;
+  final _queued = QueuedMeters();
+  bool _wasOffline = OfflineStatus.savedAt.value != null;
 
   @override
   void initState() {
     super.initState();
     _monthKey = MeterRules.monthKeyOf(DateTime.now());
     _load();
-    _sentSub = Outbox.sent.where((i) => i.kind == OfflineWrites.meterKind).listen((_) => _reloadReadings());
+    _sentSub = Outbox.sent.where((i) => i.kind == OfflineWrites.meterKind).listen((i) {
+      _queued.keep(i);
+      _reloadReadings();
+    });
+    Outbox.items.addListener(_onQueue);
+    OfflineStatus.savedAt.addListener(_onBanner);
   }
+
+  void _onQueue() {
+    if (mounted) setState(() {});
+  }
+
+  /// Có mạng lại: thay bản lưu đang hiện bằng số mới trên máy chủ.
+  void _onBanner() {
+    final offline = OfflineStatus.savedAt.value != null;
+    final back = _wasOffline && !offline;
+    _wasOffline = offline;
+    if (!back || _loading) return;
+    _error == null ? _reloadReadings() : _load();
+  }
+
+  OutboxItem? _queuedFor(int serviceId) => _roomId == null
+      ? null
+      : _queued.find(
+          roomId: _roomId!, serviceId: serviceId, monthKey: _monthKey, reading: _currentFor(serviceId));
 
   @override
   void dispose() {
     _sentSub?.cancel();
+    Outbox.items.removeListener(_onQueue);
+    OfflineStatus.savedAt.removeListener(_onBanner);
     super.dispose();
   }
 
@@ -145,6 +172,7 @@ class _TenantUtilityReadingScreenState extends State<TenantUtilityReadingScreen>
           monthKey: _monthKey,
           knownOldReading: _oldFor(svc.id),
           existing: current,
+          queued: _queuedFor(svc.id),
         ),
       ),
     );
@@ -174,6 +202,7 @@ class _TenantUtilityReadingScreenState extends State<TenantUtilityReadingScreen>
             unit: s.unit,
             oldReading: _oldFor(s.id) ?? _currentFor(s.id)?.oldReading,
             reading: _currentFor(s.id),
+            queued: _queuedFor(s.id),
           ),
       ],
     );
@@ -273,7 +302,6 @@ class _TenantUtilityReadingScreenState extends State<TenantUtilityReadingScreen>
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
         children: [
-          const OutboxList(kind: OfflineWrites.meterKind),
           MeterNotice.info('Chụp ảnh mặt đồng hồ, hệ thống sẽ đọc số giúp bạn. Bạn luôn kiểm tra và sửa được trước khi gửi.'),
           const SizedBox(height: 12),
           if (_services.length > 1 && _services.any((s) => !(_currentFor(s.id)?.isApproved ?? false))) ...[
@@ -296,31 +324,10 @@ class _TenantUtilityReadingScreenState extends State<TenantUtilityReadingScreen>
     );
   }
 
-  /// Số của phòng + dịch vụ + kỳ đang xem còn nằm trên máy.
-  Widget _buildQueuedNotice(ServiceResult svc) {
-    final key = OfflineWrites.meterKey(_roomId!, svc.id, '$_monthKey-01');
-    return ValueListenableBuilder<List<OutboxItem>>(
-      valueListenable: Outbox.items,
-      builder: (context, items, _) {
-        final queued = items.where((i) => i.dedupeKey == key);
-        if (queued.isEmpty) return const SizedBox.shrink();
-        final item = queued.last;
-        final value = [
-          MeterRules.formatReading((item.payload['newReading'] as num).toDouble()),
-          if (svc.unit != null && svc.unit!.isNotEmpty) svc.unit!,
-        ].join(' ');
-        return Padding(
-          padding: const EdgeInsets.only(top: 12),
-          child: item.failed
-              ? MeterNotice.danger('Chưa gửi được: ${item.error}')
-              : MeterNotice.warning('Đã lưu trên máy ($value), chờ gửi.'),
-        );
-      },
-    );
-  }
-
   Widget _buildServiceCard(ServiceResult svc, MeterReading? current) {
     final old = current?.oldReading ?? _oldFor(svc.id);
+    final queued = _queuedFor(svc.id);
+    final queuedValue = queued == null ? null : QueuedMeters.valueOf(queued);
     final isCurrentMonth = _monthKey == MeterRules.monthKeyOf(DateTime.now());
     final canSubmit = current == null || !current.isApproved;
 
@@ -351,7 +358,7 @@ class _TenantUtilityReadingScreenState extends State<TenantUtilityReadingScreen>
                   ],
                 ),
               ),
-              MeterStatusBadge(current?.status),
+              MeterStatusBadge(queued != null ? MeterStatus.queued : current?.status),
             ],
           ),
           const SizedBox(height: 12),
@@ -360,24 +367,29 @@ class _TenantUtilityReadingScreenState extends State<TenantUtilityReadingScreen>
               Expanded(
                 child: MeterNumbersRow(
                   oldReading: old,
-                  newReading: current?.newReading,
-                  consumption: current?.consumption,
+                  newReading: queuedValue ?? current?.newReading,
+                  consumption: queuedValue == null
+                      ? current?.consumption
+                      : old == null
+                          ? null
+                          : queuedValue - old,
                   unit: svc.unit,
                 ),
               ),
-              if (current?.imageUrl != null) ...[
+              if (queued == null && current?.imageUrl != null) ...[
                 const SizedBox(width: 10),
                 MeterImageThumb(url: current!.imageUrl, size: 64),
               ],
             ],
           ),
-          if (current != null && current.isRejected) ...[
+          if (queued != null) MeterQueuedNote(queued),
+          if (queued == null && current != null && current.isRejected) ...[
             const SizedBox(height: 12),
             MeterNotice.danger(
               'Bị từ chối${current.rejectReason != null ? ': ${current.rejectReason}' : ''}. Vui lòng gửi lại.',
             ),
           ],
-          if (current != null && current.isPending) ...[
+          if (queued == null && current != null && current.isPending) ...[
             const SizedBox(height: 12),
             MeterNotice.warning('Đang chờ Quản lý đối chiếu ảnh và duyệt.'),
           ],
@@ -385,12 +397,11 @@ class _TenantUtilityReadingScreenState extends State<TenantUtilityReadingScreen>
             const SizedBox(height: 12),
             MeterNotice.success('Đã duyệt. Chỉ số này được dùng để tính hóa đơn.'),
           ],
-          _buildQueuedNotice(svc),
           if (canSubmit) ...[
             const SizedBox(height: 12),
             SizedBox(
               width: double.infinity,
-              child: current == null || current.isRejected
+              child: queued == null && (current == null || current.isRejected)
                   ? FilledButton.icon(
                       onPressed: () => _openSubmit(svc, current),
                       icon: const Icon(Icons.photo_camera_outlined, size: 18),

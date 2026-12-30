@@ -68,14 +68,14 @@ void main() {
     expect((await store.read(key))!.etag, 'W/"v2"');
   });
 
-  testWidgets('đang offline: dò mạng mỗi 30 giây, có mạng thì tắt banner; hủy thì hết hẹn giờ', (tester) async {
+  testWidgets('đang offline: dò mạng mỗi 10 giây, có mạng thì tắt banner; hủy thì hết hẹn giờ', (tester) async {
     await OfflineCache.useStore(null); // không tải sẵn, để chỉ còn request dò mạng
     final s = _Server()..online = false;
     final sync = OfflineSync(UserRole.admin);
     await s.use(() async {
       sync.start();
       OfflineStatus.showingCache(DateTime.now());
-      await tester.pump(const Duration(seconds: 31));
+      await tester.pump(const Duration(seconds: 11));
       expect(s.requests.single.url.path, OfflineSync.probePath);
       expect(OfflineStatus.savedAt.value, isNotNull);
 
@@ -86,7 +86,7 @@ void main() {
 
       s.online = true;
       // Request dò phải bắt đầu sau lần trả bản lưu.
-      await tester.pump(const Duration(seconds: 31));
+      await tester.pump(const Duration(seconds: 11));
       await tester.pump(const Duration(milliseconds: 50));
       expect(OfflineStatus.savedAt.value, isNull);
       await tester.pump(const Duration(minutes: 2));

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/offline/offline_writes.dart';
+import '../../../../core/offline/outbox.dart';
 import '../../../../core/services/meter_reading_service.dart';
 import '../../../../core/utils/media_helper.dart';
 import '../../../widgets/meter_ocr_preview_dialog.dart';
@@ -26,6 +27,9 @@ class MeterSubmitScreen extends StatefulWidget {
 
   /// Bản ghi hiện có của kỳ này (chờ duyệt / bị từ chối) nếu gửi lại.
   final MeterReading? existing;
+
+  /// Số đã ghi còn nằm trên máy: điền sẵn để sửa.
+  final OutboxItem? queued;
   final bool isManager;
 
   const MeterSubmitScreen({
@@ -38,6 +42,7 @@ class MeterSubmitScreen extends StatefulWidget {
     this.unit,
     this.knownOldReading,
     this.existing,
+    this.queued,
     this.isManager = false,
   });
 
@@ -65,7 +70,9 @@ class _MeterSubmitScreenState extends State<MeterSubmitScreen> {
   void initState() {
     super.initState();
     _oldReading = widget.knownOldReading ?? widget.existing?.oldReading;
-    if (widget.existing?.newReading != null && !widget.existing!.isRejected) {
+    if (widget.queued != null) {
+      _newCtrl.text = _plain(QueuedMeters.valueOf(widget.queued!));
+    } else if (widget.existing?.newReading != null && !widget.existing!.isRejected) {
       _newCtrl.text = _plain(widget.existing!.newReading!);
     }
     _newCtrl.addListener(_onNewChanged);

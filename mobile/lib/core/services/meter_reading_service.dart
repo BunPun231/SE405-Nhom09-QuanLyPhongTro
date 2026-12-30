@@ -27,6 +27,9 @@ class MeterStatus {
   static const approved = 'APPROVED';
   static const rejected = 'REJECTED';
 
+  /// Đã ghi nhưng còn nằm trên máy, chưa lên máy chủ (chỉ dùng trong app).
+  static const queued = 'QUEUED';
+
   /// Bản ghi đang chờ Quản lý duyệt (backend cũ có thể trả SUBMITTED).
   static bool isPending(String? s) => s == pending || s == 'SUBMITTED';
 
@@ -36,6 +39,8 @@ class MeterStatus {
         return 'Đã duyệt';
       case rejected:
         return 'Bị từ chối';
+      case queued:
+        return 'Chờ gửi';
       case pending:
       case 'SUBMITTED':
         return 'Chờ duyệt';

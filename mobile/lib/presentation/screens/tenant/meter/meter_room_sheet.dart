@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/offline/offline_writes.dart';
+import '../../../../core/offline/outbox.dart';
 import '../../../../core/services/meter_reading_service.dart';
 import '../../../../core/utils/media_helper.dart';
 import '../../../widgets/meter_ocr_preview_dialog.dart';
@@ -19,12 +20,16 @@ class MeterRoomItem {
   /// Bản ghi hiện có của kỳ này, nếu có.
   final MeterReading? reading;
 
+  /// Số đã ghi còn nằm trên máy, nếu có.
+  final OutboxItem? queued;
+
   const MeterRoomItem({
     required this.serviceId,
     required this.serviceName,
     this.unit,
     this.oldReading,
     this.reading,
+    this.queued,
   });
 
   bool get isApproved => reading?.isApproved ?? false;
@@ -99,7 +104,12 @@ class _MeterRoomSheetState extends State<MeterRoomSheet> {
     for (final item in widget.items) {
       final r = item.reading;
       _controllers[item.serviceId] =
-          TextEditingController(text: r?.newReading == null || r!.isRejected ? '' : _plain(r.newReading!));
+          TextEditingController(
+              text: item.queued != null
+                  ? _plain(QueuedMeters.valueOf(item.queued!))
+                  : r?.newReading == null || r!.isRejected
+                      ? ''
+                      : _plain(r.newReading!));
     }
   }
 
@@ -116,7 +126,10 @@ class _MeterRoomSheetState extends State<MeterRoomSheet> {
   bool _isLocked(MeterRoomItem item) => item.isApproved || _savedIds.contains(item.serviceId);
 
   /// Khách không cần gửi lại số đang chờ duyệt mà chưa sửa gì. Quản lý lưu lại nghĩa là chốt số đó.
+  /// Số đang chờ gửi mà không đổi thì để nguyên, lưu lại sẽ làm mất ảnh đi kèm.
   bool _isUnchanged(MeterRoomItem item, double value) =>
+      (item.queued != null && QueuedMeters.valueOf(item.queued!) == value && !_newImages.containsKey(item.serviceId)) ||
+      item.queued == null &&
       !widget.isManager &&
       (item.reading?.isPending ?? false) &&
       item.reading!.newReading == value &&
@@ -295,7 +308,7 @@ class _MeterRoomSheetState extends State<MeterRoomSheet> {
                 child: Text(item.serviceName,
                     style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: MeterTone.heading)),
               ),
-              MeterStatusBadge(item.reading?.status),
+              MeterStatusBadge(item.queued != null ? MeterStatus.queued : item.reading?.status),
             ],
           ),
           const SizedBox(height: 10),

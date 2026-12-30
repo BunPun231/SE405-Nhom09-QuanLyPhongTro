@@ -2,6 +2,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import '../../../../core/offline/offline_images.dart';
+import '../../../../core/offline/offline_writes.dart';
+import '../../../../core/offline/outbox.dart';
 
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/meter_reading_service.dart';
@@ -25,6 +27,7 @@ class MeterTone {
       case MeterStatus.rejected:
         return AppColors.danger;
       case MeterStatus.pending:
+      case MeterStatus.queued:
       case 'SUBMITTED':
         return AppColors.warning;
       default:
@@ -39,11 +42,55 @@ class MeterTone {
       case MeterStatus.rejected:
         return dangerText;
       case MeterStatus.pending:
+      case MeterStatus.queued:
       case 'SUBMITTED':
         return warningText;
       default:
         return AppColors.textSecondaryLight;
     }
+  }
+}
+
+/// Các chỉ số đã ghi trên máy mà chưa thấy trên máy chủ, để màn hình hiện đúng số vừa ghi.
+class QueuedMeters {
+  /// Mục vừa gửi xong: giữ lại tới khi danh sách tải về có bản ghi, để thẻ không nháy về "Chưa ghi".
+  final _justSent = <String, OutboxItem>{};
+
+  void keep(OutboxItem item) => _justSent[item.dedupeKey] = item;
+
+  OutboxItem? find({
+    required int roomId,
+    required int serviceId,
+    required String monthKey,
+    required MeterReading? reading,
+  }) {
+    // Kỳ đã duyệt thì số trên máy chủ là số chốt.
+    if (reading?.isApproved ?? false) return null;
+    final key = OfflineWrites.meterKey(roomId, serviceId, '$monthKey-01');
+    for (final i in Outbox.items.value.reversed) {
+      if (i.dedupeKey == key) return i;
+    }
+    return reading == null ? _justSent[key] : null;
+  }
+
+  static double valueOf(OutboxItem item) => (item.payload['newReading'] as num).toDouble();
+}
+
+/// Một dòng ghi chú dưới chỉ số còn nằm trên máy.
+class MeterQueuedNote extends StatelessWidget {
+  final OutboxItem item;
+  const MeterQueuedNote(this.item, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final color = item.failed ? MeterTone.dangerText : MeterTone.warningText;
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Text(
+        item.failed ? 'Chưa gửi được: ${item.error}' : 'Đã lưu trên máy, tự gửi khi có mạng',
+        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color),
+      ),
+    );
   }
 }
 
