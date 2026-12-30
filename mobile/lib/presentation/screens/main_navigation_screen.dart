@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../core/offline/offline_cache.dart';
 import '../../core/offline/offline_prefetch.dart';
 import '../../core/offline/offline_sync.dart';
 import '../../core/offline/outbox.dart';
@@ -136,8 +137,10 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       userId: signedIn ? ApiClient.userId : _userId,
       tenantId: signedIn ? ApiClient.tenantId : _tenantId,
     );
-    // Hỏi trước khi xóa phiên: người dùng có thể muốn đợi gửi xong.
-    if (queued > 0 && (!mounted || !await _confirmLogout(queued))) return;
+    // Hỏi trước khi xóa phiên: người dùng có thể muốn đợi gửi xong, hoặc đang mất mạng
+    // nên đăng xuất rồi sẽ không vào lại được.
+    final offline = OfflineStatus.savedAt.value != null;
+    if ((queued > 0 || offline) && (!mounted || !await _confirmLogout(queued, offline: offline))) return;
     await ApiClient.logout();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('user_role');
@@ -152,14 +155,18 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     }
   }
 
-  Future<bool> _confirmLogout(int queued) async {
+  Future<bool> _confirmLogout(int queued, {required bool offline}) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Text('Còn $queued mục chưa gửi'),
-        content: const Text(
-            'Các mục này vẫn nằm trên điện thoại và sẽ được gửi khi bạn đăng nhập lại đúng tài khoản này.'),
+        title: Text(queued > 0 ? 'Còn $queued mục chưa gửi' : 'Đang không có mạng'),
+        content: Text([
+          if (queued > 0)
+            'Các mục này vẫn nằm trên điện thoại và sẽ được gửi khi bạn đăng nhập lại đúng tài khoản này.',
+          if (offline)
+            'Đăng xuất bây giờ thì phải có mạng mới đăng nhập lại được, và dữ liệu xem khi mất mạng sẽ bị xóa khỏi máy.',
+        ].join('\n\n')),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Ở lại')),
           TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Vẫn đăng xuất')),
