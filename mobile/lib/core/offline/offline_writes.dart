@@ -37,9 +37,9 @@ class OfflineWrites {
     Outbox.senders[GateScans.kind] = _sendGate;
   }
 
-  /// Banner đang báo offline thì lưu ngay, khỏi bắt người dùng chờ hết giờ.
+  /// Đã biết là mất mạng thì lưu ngay, khỏi bắt người dùng chờ hết giờ.
   static bool get _knownOffline =>
-      OfflineStatus.savedAt.value != null && Outbox.isReady && ApiClient.userId != null;
+      OfflineStatus.disconnected.value && Outbox.isReady && ApiClient.userId != null;
 
   static Future<MeterReading?> submitMeter({
     required int roomId,

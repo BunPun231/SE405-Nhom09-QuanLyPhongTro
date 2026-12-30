@@ -9,6 +9,7 @@ import 'invoices/invoice_widgets.dart';
 import 'invoices/manual_payment_sheet.dart';
 import 'invoices/transaction_history_screen.dart';
 import '../../widgets/online_only.dart';
+import '../../widgets/viet_qr_payment_sheet.dart';
 
 /// Module IX – Hóa đơn (Quản lý): UC73 tạo hóa đơn, UC74 danh sách & lọc, UC75 chi tiết,
 /// UC76 hủy & tái cấp, UC77 xóa, UC78 ghi nhận thu tiền / đối soát, UC79 lịch sử giao dịch.
@@ -140,6 +141,10 @@ class _ManagerInvoicesScreenState extends State<ManagerInvoicesScreen> {
       isManager: true,
       onChanged: _loadInvoices,
     );
+  }
+
+  void _showQr(InvoiceResult inv) {
+    VietQrPaymentSheet.show(context, invoiceId: inv.id, onSuccess: _loadInvoices);
   }
 
   Future<void> _recordPayment(InvoiceResult inv) async {
@@ -463,14 +468,26 @@ class _ManagerInvoicesScreenState extends State<ManagerInvoicesScreen> {
                 ),
                 if (inv.isUnpaid) ...[
                   const SizedBox(height: 12),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: OnlineOnly(child: ElevatedButton.icon(
-                      style: InvoiceButtonStyles.confirm(),
-                      onPressed: () => _recordPayment(inv),
-                      icon: const Icon(Icons.payments_rounded, size: 18),
-                      label: const Text('Ghi nhận đã thu'),
-                    )),
+                  // Wrap: máy hẹp hoặc chữ lớn thì nút xuống dòng thay vì tràn.
+                  Wrap(
+                    alignment: WrapAlignment.end,
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      if (inv.remainingAmount > 0)
+                        OnlineOnly(child: OutlinedButton.icon(
+                          style: InvoiceButtonStyles.outlined(foreground: AppColors.primary),
+                          onPressed: () => _showQr(inv),
+                          icon: const Icon(Icons.qr_code_2_rounded, size: 18),
+                          label: const Text('Mã QR'),
+                        )),
+                      OnlineOnly(child: ElevatedButton.icon(
+                        style: InvoiceButtonStyles.confirm(),
+                        onPressed: () => _recordPayment(inv),
+                        icon: const Icon(Icons.payments_rounded, size: 18),
+                        label: const Text('Ghi nhận đã thu'),
+                      )),
+                    ],
                   ),
                 ],
               ],

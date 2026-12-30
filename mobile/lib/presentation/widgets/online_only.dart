@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../core/offline/offline_cache.dart';
 
-/// Bọc nút của việc cần có mạng: đang offline thì làm mờ, chặn bấm và báo lý do.
+/// Bọc nút của việc cần có mạng: mất kết nối thì làm mờ, chặn bấm và báo lý do.
+/// Mạng chậm (đang hiện bản lưu nhưng chưa mất kết nối) thì nút vẫn bấm được.
 class OnlineOnly extends StatelessWidget {
   static const message = 'Chức năng này cần có mạng';
 
@@ -28,11 +29,10 @@ class OnlineOnly extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<DateTime?>(
-      valueListenable: OfflineStatus.savedAt,
+    return ValueListenableBuilder<bool>(
+      valueListenable: OfflineStatus.disconnected,
       child: child,
-      builder: (context, savedAt, child) {
-        final offline = savedAt != null;
+      builder: (context, offline, child) {
         // Giữ nguyên cấu trúc cây khi bật/tắt, để nút không bị dựng lại.
         return GestureDetector(
           behavior: offline ? HitTestBehavior.opaque : HitTestBehavior.deferToChild,
