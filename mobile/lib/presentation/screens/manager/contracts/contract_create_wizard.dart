@@ -6,6 +6,7 @@ import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/contract_service.dart';
 import '../../../../core/services/motel_service.dart';
 import '../../../../core/services/resident_service.dart';
+import '../../../../core/services/service_service.dart';
 import '../../../../core/utils/media_helper.dart';
 import 'contract_detail_screen.dart';
 import 'contract_ui.dart';
@@ -55,6 +56,14 @@ class _ContractCreateWizardState extends State<ContractCreateWizard> {
   final _deposit = TextEditingController();
   int _billingDay = 31;
   int _paymentMonths = 1;
+
+  /// Dịch vụ đi kèm: mã dịch vụ → số lượng. Phải gửi khi tạo hợp đồng, vì lúc thu cọc máy chủ
+  /// hủy mọi dịch vụ của phòng không có trong hợp đồng.
+  List<ServiceResult> _services = [];
+  final Map<int, int> _serviceQty = {};
+  bool _servicesReady = false;
+  String? _servicesError;
+  int _servicesRun = 0;
 
   // Bước 4
   final List<PickedImage> _docs = [];
@@ -134,6 +143,35 @@ class _ContractCreateWizardState extends State<ContractCreateWizard> {
       // Giống web: cọc = giá thuê × % cọc của khu trọ (chưa đặt % thì tính 100%).
       _deposit.text = ContractService.defaultDeposit(room.basePrice, _motel?.depositPercent).toStringAsFixed(0);
     });
+    _loadServices(room);
+  }
+
+  /// Chọn sẵn dịch vụ bắt buộc của khu và dịch vụ phòng đang dùng.
+  Future<void> _loadServices(RoomResult room) async {
+    final run = ++_servicesRun;
+    setState(() {
+      _services = [];
+      _serviceQty.clear();
+      _servicesReady = false;
+      _servicesError = null;
+    });
+    try {
+      final all = await ServiceService.list(room.motelId);
+      final used = (await ServiceService.listByRoom(room.motelId, room.id)).map((s) => s.id).toSet();
+      // Đã chọn phòng khác trong lúc chờ thì bỏ kết quả này.
+      if (!mounted || run != _servicesRun) return;
+      setState(() {
+        _services = all;
+        for (final s in all) {
+          if (s.mandatory || used.contains(s.id)) _serviceQty[s.id] = 1;
+        }
+        _servicesReady = true;
+        _error = null;
+      });
+    } catch (e) {
+      if (!mounted || run != _servicesRun) return;
+      setState(() => _servicesError = Fmt.errorText(e));
+    }
   }
 
   // ─── Kiểm tra từng bước ───
@@ -150,12 +188,14 @@ class _ContractCreateWizardState extends State<ContractCreateWizard> {
       case 1:
         return _room == null ? 'Vui lòng chọn một phòng Trống hoặc Đã cọc' : null;
       case 2:
-        return ContractRules.validateTerms(
+        final terms = ContractRules.validateTerms(
           start: _start,
           end: _end,
           rent: Fmt.parseMoney(_rent.text),
           deposit: Fmt.parseMoney(_deposit.text),
         ).error;
+        if (terms != null) return terms;
+        return _servicesReady ? null : 'Chưa tải xong dịch vụ của phòng, vui lòng thử lại';
     }
     return null;
   }
@@ -191,6 +231,7 @@ class _ContractCreateWizardState extends State<ContractCreateWizard> {
         depositAmount: Fmt.parseMoney(_deposit.text)!,
         billingCycleDay: _billingDay,
         paymentCycleMonths: _paymentMonths,
+        serviceQuantities: _serviceQty,
       );
       var created = await ContractService.create(body);
       if (_collectNow) {
@@ -523,6 +564,68 @@ class _ContractCreateWizardState extends State<ContractCreateWizard> {
           const SizedBox(height: 8),
           NoticeBox(text: check.error!, tone: Tone.amber, icon: Icons.warning_amber_rounded),
         ],
+        const SizedBox(height: 12),
+        _servicesCard(),
+      ],
+    );
+  }
+
+  Widget _servicesCard() {
+    return SectionCard(
+      title: 'Dịch vụ đi kèm',
+      icon: Icons.room_service_outlined,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_servicesError != null) ...[
+            Text('Không tải được dịch vụ: $_servicesError',
+                style: const TextStyle(fontSize: 13, color: ContractTokens.redText)),
+            TextButton(onPressed: () => _loadServices(_room!), child: const Text('Thử lại')),
+          ] else if (!_servicesReady)
+            const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: LinearProgressIndicator())
+          else if (_services.isEmpty)
+            const Text('Khu trọ chưa có dịch vụ nào.',
+                style: TextStyle(fontSize: 13, color: AppColors.textSecondaryLight))
+          else
+            for (final s in _services) _serviceRow(s),
+        ],
+      ),
+    );
+  }
+
+  Widget _serviceRow(ServiceResult s) {
+    final qty = _serviceQty[s.id];
+    return Row(
+      children: [
+        Expanded(
+          // Material riêng: nền của thẻ che hiệu ứng chạm của ListTile.
+          child: Material(
+            type: MaterialType.transparency,
+            child: CheckboxListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              title: Text(s.mandatory ? '${s.name} (bắt buộc)' : s.name, style: const TextStyle(fontSize: 14)),
+              value: qty != null,
+              onChanged: s.mandatory
+                  ? null
+                  : (on) => setState(() => on == true ? _serviceQty[s.id] = 1 : _serviceQty.remove(s.id)),
+            ),
+          ),
+        ),
+        if (s.chargeType == 'PER_QUANTITY' && qty != null) ...[
+          IconButton(
+            tooltip: 'Giảm số lượng ${s.name}',
+            icon: const Icon(Icons.remove_circle_outline, size: 20),
+            onPressed: qty > 1 ? () => setState(() => _serviceQty[s.id] = qty - 1) : null,
+          ),
+          Text('$qty', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+          IconButton(
+            tooltip: 'Tăng số lượng ${s.name}',
+            icon: const Icon(Icons.add_circle_outline, size: 20),
+            onPressed: () => setState(() => _serviceQty[s.id] = qty + 1),
+          ),
+        ],
       ],
     );
   }
@@ -596,6 +699,16 @@ class _ContractCreateWizardState extends State<ContractCreateWizard> {
               InfoRow(label: 'Tiền cọc', value: Fmt.vnd(Fmt.parseMoney(_deposit.text))),
               InfoRow(label: 'Ngày chốt sổ', value: _billingDay >= 31 ? 'Cuối tháng' : 'Ngày $_billingDay'),
               InfoRow(label: 'Kỳ đóng tiền', value: '$_paymentMonths tháng/lần'),
+              InfoRow(
+                label: 'Dịch vụ',
+                value: _serviceQty.isEmpty
+                    ? 'Không có'
+                    : [
+                        for (final s in _services)
+                          if (_serviceQty[s.id] case final qty?)
+                            s.chargeType == 'PER_QUANTITY' ? '${s.name} × $qty' : s.name,
+                      ].join(', '),
+              ),
             ],
           ),
         ),
