@@ -25,6 +25,7 @@ dependencies:
   zxing2: ^0.2.3
   mobile_scanner: ^7.5.1
   opencv_dart: ^2.3.3
+  dartcv4: ^2.3.3
 
 dev_dependencies:
   flutter_test:
