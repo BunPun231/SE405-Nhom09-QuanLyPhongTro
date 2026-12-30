@@ -39,6 +39,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             try {
                 String token = authHeader.substring(7);
                 Claims claims = jwtTokenService.parse(token);
+                if (JwtTokenService.isRefreshToken(claims)) {
+                    throw new RuntimeException("Refresh token used as access token");
+                }
                 String role = claims.get("role", String.class);
                 String tenantId = claims.get("tenantId", String.class);
                 Integer tokenSessionVersion = claims.get("session_version", Integer.class);

@@ -2,6 +2,7 @@ package com.roomrental.common.security;
 
 import com.roomrental.common.config.AppProperties;
 import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import java.nio.charset.StandardCharsets;
@@ -16,6 +17,11 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class JwtTokenService {
+
+    private static final String TYPE_CLAIM = "type";
+    private static final String REFRESH_TYPE = "refresh";
+    private static final String SESSION_CLAIM = "sid";
+    private static final String SESSION_VERSION_CLAIM = "session_version";
 
     private final SecretKey secretKey;
     private final long accessTokenMinutes;
@@ -52,12 +58,19 @@ public class JwtTokenService {
                 .compact();
     }
 
-    public String generateRefreshToken(UUID subject) {
+    /**
+     * Long-lived token that only buys new access tokens. It belongs to one login ({@code sessionId})
+     * and to the password in use at that time ({@code sessionVersion}).
+     */
+    public String generateRefreshToken(UUID subject, String sessionId, int sessionVersion) {
         Instant now = Instant.now();
         Instant expiresAt = now.plusSeconds(refreshTokenDays * 24 * 60 * 60);
 
         return Jwts.builder()
                 .subject(subject.toString())
+                .claim(TYPE_CLAIM, REFRESH_TYPE)
+                .claim(SESSION_CLAIM, sessionId)
+                .claim(SESSION_VERSION_CLAIM, sessionVersion)
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(expiresAt))
                 .signWith(secretKey)
@@ -66,6 +79,24 @@ public class JwtTokenService {
 
     public long getRefreshTokenDays() {
         return refreshTokenDays;
+    }
+
+    /** A refresh token must never be accepted as an access token, nor the other way round. */
+    public static boolean isRefreshToken(Claims claims) {
+        return REFRESH_TYPE.equals(claims.get(TYPE_CLAIM, String.class));
+    }
+
+    public RefreshClaims parseRefreshToken(String token) {
+        Claims claims = parse(token);
+        String sessionId = claims.get(SESSION_CLAIM, String.class);
+        Integer sessionVersion = claims.get(SESSION_VERSION_CLAIM, Integer.class);
+        if (!isRefreshToken(claims) || sessionId == null || sessionVersion == null) {
+            throw new JwtException("Not a refresh token");
+        }
+        return new RefreshClaims(UUID.fromString(claims.getSubject()), sessionId, sessionVersion);
+    }
+
+    public record RefreshClaims(UUID userId, String sessionId, int sessionVersion) {
     }
 
     public Claims parse(String token) {
