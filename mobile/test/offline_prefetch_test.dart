@@ -12,14 +12,19 @@ import 'package:room_rental_mobile/core/offline/offline_cache.dart';
 import 'package:room_rental_mobile/core/offline/offline_prefetch.dart';
 import 'package:room_rental_mobile/core/offline/offline_store.dart';
 import 'package:room_rental_mobile/presentation/screens/main_navigation_screen.dart';
+import 'package:room_rental_mobile/presentation/screens/manager/contracts/contract_detail_screen.dart';
+import 'package:room_rental_mobile/presentation/screens/manager/manager_audit_log_screen.dart';
 import 'package:room_rental_mobile/presentation/screens/manager/manager_contracts_screen.dart';
 import 'package:room_rental_mobile/presentation/screens/manager/manager_dashboard_screen.dart';
 import 'package:room_rental_mobile/presentation/screens/manager/manager_devices_screen.dart';
 import 'package:room_rental_mobile/presentation/screens/manager/manager_invoices_screen.dart';
 import 'package:room_rental_mobile/presentation/screens/manager/manager_maintenance_screen.dart';
+import 'package:room_rental_mobile/presentation/screens/manager/manager_reports_screen.dart';
 import 'package:room_rental_mobile/presentation/screens/manager/manager_rooms_screen.dart';
+import 'package:room_rental_mobile/presentation/screens/manager/manager_technicians_screen.dart';
 import 'package:room_rental_mobile/presentation/screens/manager/manager_tenants_screen.dart';
 import 'package:room_rental_mobile/presentation/screens/manager/manager_utility_reading_screen.dart';
+import 'package:room_rental_mobile/presentation/screens/manager/tenants/tenant_detail_screen.dart';
 import 'package:room_rental_mobile/presentation/screens/technician/technician_equipment_screen.dart';
 import 'package:room_rental_mobile/presentation/screens/technician/technician_tasks_screen.dart';
 import 'package:room_rental_mobile/presentation/screens/tenant/tenant_contract_screen.dart';
@@ -87,6 +92,21 @@ Object? _bodyFor(String path) {
     return _page([_ticket]);
   }
   if (path == '/api/motels/1/devices') return _page([_device]);
+  if (path == '/api/motels/1/devices/4/movement-logs' || path == '/api/motels/1/rooms/1/devices') return <Object>[];
+  if (path == '/api/contracts/7/appendices') return _page([]);
+  if (path == '/api/contracts/7/invoices') return <Object>[];
+  if (path == '/api/v1/settlements/7') return {'contractId': 7, 'status': 'ACTIVE'};
+  if (path == '/api/residents/u1/overview') {
+    return {'profile': {..._resident, 'idCardNumber': '079090000000'}, 'contracts': <Object>[], 'invoices': <Object>[]};
+  }
+  if (path == '/api/v1/invoices/balance/u1') return 250000;
+  if (path == '/api/v1/invoices/3') return _invoice;
+  if (path == '/api/v1/payments/transactions') return _page([]);
+  if (path == '/api/residents/history') return _page([]);
+  if (path == '/api/technicians') return _page([{'userId': 't1', 'fullName': 'Thợ Tư', 'phone': '0977000111'}]);
+  if (path == '/api/v1/users/profile') return {'id': 'u1', 'fullName': _name, 'phone': '0901234567'};
+  if (path == '/api/v1/activity-logs') return _page([]);
+  if (path.startsWith('/api/v1/reports/')) return <String, Object>{};
   return null;
 }
 
@@ -301,13 +321,20 @@ void main() {
   group('không lưu / lọc bớt', () {
     String? keyOf(String url) => OfflineCache.keyFor(Uri.parse('http://x$url'), userId: 'u', tenantId: 't');
 
-    test('nhật ký và tìm khách theo chữ không được lưu', () {
-      expect(keyOf('/api/v1/activity-logs?page=0'), isNull);
-      expect(keyOf('/api/v1/audit-logs?page=0'), isNull);
+    test('VietQR, khuôn mặt và tìm khách theo chữ không được lưu', () {
+      expect(keyOf('/api/v1/invoices/3/payment-info'), isNull);
+      expect(keyOf('/api/faces/u1'), isNull);
       expect(keyOf('/api/residents/search?q=079090000000&status=ALL'), isNull);
       expect(keyOf('/api/residents/history?q=079090000000'), isNull);
       expect(keyOf('/api/residents/search?q=&status=ALL'), isNotNull);
       expect(keyOf('/api/residents/history?q='), isNotNull);
+    });
+
+    test('nhật ký thao tác được lưu nhưng che số CCCD, giữ số điện thoại', () {
+      expect(keyOf('/api/v1/activity-logs?page=0'), isNotNull);
+      final out = OfflineCache.sanitize({'oldValue': 'CCCD 079090000000', 'newValue': 'SĐT 0901234567'}) as Map;
+      expect(out['oldValue'], isNot(contains('079090000000')));
+      expect(out['newValue'], 'SĐT 0901234567');
     });
 
     test('bỏ ảnh nhúng khỏi danh sách và mọi khóa nhắc tới CCCD', () {
@@ -346,7 +373,6 @@ void main() {
       required Widget screen,
       required Set<String> paths,
       required Finder shows,
-      Set<String> knownGaps = const {},
     }) async {
       bigView(tester);
       final s = _Server();
@@ -364,7 +390,7 @@ void main() {
       expect(s.paths, paths);
       final saved = (await store.index()).keys.toSet();
       final missing = {for (final u in s.gets) if (!saved.contains(_key(u))) u.path};
-      expect(missing, knownGaps);
+      expect(missing, isEmpty);
       expect(find.textContaining(ApiMessages.noOfflineData), findsNothing);
       expect(shows, findsWidgets);
     }
@@ -420,9 +446,6 @@ void main() {
             '/api/v1/meter-readings',
             '/api/motels/1/services/by-room/r1',
           },
-          // Đã biết: dịch vụ từng phòng là mỗi phòng một request nên không tải sẵn.
-          // Màn hình bỏ qua lỗi này và hiện mọi dịch vụ của khu.
-          knownGaps: {'/api/motels/1/services/by-room/r1'},
           // Bộ lọc mặc định là "Chờ duyệt" nên không có thẻ phòng; số đếm cho thấy phòng đã tải.
           shows: find.text('Chưa ghi (1)'));
     });
@@ -478,6 +501,51 @@ void main() {
           screen: const ManagerMaintenanceScreen(),
           paths: {'/api/motels', '/api/maintenance/motels/1/tickets'},
           shows: find.textContaining('101'));
+    });
+
+    testWidgets('chủ trọ: chi tiết hợp đồng', (tester) async {
+      await check(tester,
+          role: UserRole.manager,
+          screen: const ContractDetailScreen(contractId: 7),
+          paths: {
+            '/api/contracts/7/detail',
+            '/api/contracts/7/appendices',
+            '/api/contracts/7/invoices',
+            '/api/v1/settlements/7',
+          },
+          shows: find.textContaining('101'));
+    });
+
+    testWidgets('chủ trọ: hồ sơ khách thuê', (tester) async {
+      await check(tester,
+          role: UserRole.manager,
+          screen: const TenantDetailScreen(residentId: 'u1', initialName: ''),
+          paths: {'/api/residents/u1/overview', '/api/v1/invoices/balance/u1'},
+          shows: find.textContaining(_name));
+    });
+
+    testWidgets('chủ trọ: kỹ thuật viên', (tester) async {
+      await check(tester,
+          role: UserRole.manager,
+          screen: const ManagerTechniciansScreen(),
+          paths: {'/api/technicians', '/api/motels'},
+          shows: find.textContaining('Thợ Tư'));
+    });
+
+    testWidgets('chủ trọ: báo cáo', (tester) async {
+      await check(tester,
+          role: UserRole.manager,
+          screen: const ManagerReportsScreen(),
+          paths: {'/api/motels', '/api/v1/reports/revenue'},
+          shows: find.textContaining('Khu A'));
+    });
+
+    testWidgets('chủ trọ: nhật ký thao tác', (tester) async {
+      await check(tester,
+          role: UserRole.manager,
+          screen: const ManagerAuditLogScreen(),
+          paths: {'/api/v1/activity-logs'},
+          shows: find.byType(ManagerAuditLogScreen));
     });
 
     testWidgets('chủ trọ: thiết bị', (tester) async {

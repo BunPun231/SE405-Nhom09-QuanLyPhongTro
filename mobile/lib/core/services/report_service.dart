@@ -152,6 +152,9 @@ class AuditLogResult {
 // ─── ReportService (mirror reportService.ts) ──────────────────────────────
 
 class ReportService {
+  /// Các năm chọn được ở báo cáo doanh thu.
+  static const years = [2024, 2025, 2026, 2027];
+
   /// UC94: Dashboard summary — GET /api/v1/reports/dashboard-summary
   static Future<DashboardSummaryResult?> getDashboardSummary() async {
     final data = await ApiClient.get('/api/v1/reports/dashboard-summary');

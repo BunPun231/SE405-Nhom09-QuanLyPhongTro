@@ -23,7 +23,7 @@ class CachedResponse {
 class OfflineCache {
   OfflineCache._();
 
-  static const maxEntries = 600;
+  static const maxEntries = 6000;
 
   static OfflineStore? _store;
   static Map<String, DateTime> _index = {};
@@ -65,7 +65,6 @@ class OfflineCache {
     RegExp(r'/payment-info'), // thông tin chuyển khoản VietQR
     RegExp(r'^/api/faces'), // dữ liệu khuôn mặt
     RegExp(r'^/api(/v1)?/auth'), // đăng nhập, làm mới phiên
-    RegExp(r'^/api/v1/(activity|audit)-logs'), // oldValue/newValue có thể chứa số CCCD
   ];
 
   /// API tìm khách thuê: người dùng có thể gõ số CCCD, mà tham số lại nằm trong khóa lưu.
@@ -86,6 +85,9 @@ class OfflineCache {
 
   /// Đã có bản lưu cho khóa này chưa (tra trong bộ nhớ, không chạm đĩa).
   static bool has(String key) => _store != null && _index.containsKey(key);
+
+  /// Lúc lưu của khóa này, null nếu chưa có bản lưu.
+  static DateTime? savedAtOf(String key) => _store == null ? null : _index[key];
 
   // ─── Đọc / ghi ───
 
@@ -135,6 +137,24 @@ class OfflineCache {
     }
   }
 
+  /// Tệp nhị phân (ảnh). Không đi qua [sanitize] nên nơi gọi phải tự loại ảnh CCCD.
+  static Future<Uint8List?> readBytes(String key) async {
+    final data = (await read(key))?.data;
+    return data is String ? base64Decode(data) : null;
+  }
+
+  static Future<void> writeBytes(String key, Uint8List bytes) async {
+    final store = _store;
+    if (store == null) return;
+    try {
+      final now = DateTime.now();
+      await store.write(key, jsonEncode(base64Encode(bytes)), now);
+      _index[key] = now;
+    } catch (e) {
+      debugPrint('[OFFLINE] Không lưu được ảnh offline: $e');
+    }
+  }
+
   /// Xóa toàn bộ bản lưu (khi đăng xuất).
   static Future<void> clear() async {
     _index = {};
@@ -163,6 +183,10 @@ class OfflineCache {
   /// Mọi khóa nhắc tới CCCD (vd. primaryResidentIdCardNumber).
   static final _idCardKey = RegExp(r'idcard|cccd', caseSensitive: false);
 
+  /// Nội dung tự do trong nhật ký thao tác: che dãy 12 chữ số (số CCCD).
+  static const _logValueKeys = {'oldValue', 'newValue'};
+  static final _idCardNumber = RegExp(r'(?<!\d)\d{12}(?!\d)');
+
   static final _base64Like = RegExp(r'^[A-Za-z0-9+/=\r\n_-]+$');
 
   /// Bản sao của [data] không còn số/ảnh CCCD và ảnh nhúng. Giữ nguyên cấu trúc để
@@ -172,7 +196,11 @@ class OfflineCache {
     if (data is Map) {
       return {
         for (final e in data.entries)
-          e.key.toString(): _isDroppedKey(e.key.toString()) ? null : sanitize(e.value),
+          e.key.toString(): _isDroppedKey(e.key.toString())
+              ? null
+              : _logValueKeys.contains(e.key) && e.value is String
+                  ? (e.value as String).replaceAll(_idCardNumber, '•' * 12)
+                  : sanitize(e.value),
       };
     }
     if (data is List) {
@@ -199,6 +227,9 @@ class OfflineQuiet {
   static final Object _zoneKey = Object();
 
   bool wentOffline = false;
+
+  /// Bản lưu mới hơn mức này thì dùng luôn, không hỏi máy chủ. Null: luôn hỏi.
+  Duration? reuseFor;
 
   /// Dấu của zone đang chạy, null nếu là request bình thường.
   static OfflineQuiet? get current => Zone.current[_zoneKey] as OfflineQuiet?;

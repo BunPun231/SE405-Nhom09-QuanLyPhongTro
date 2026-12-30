@@ -69,6 +69,7 @@ void main() {
   });
 
   testWidgets('đang offline: dò mạng mỗi 30 giây, có mạng thì tắt banner; hủy thì hết hẹn giờ', (tester) async {
+    await OfflineCache.useStore(null); // không tải sẵn, để chỉ còn request dò mạng
     final s = _Server()..online = false;
     final sync = OfflineSync(UserRole.admin);
     await s.use(() async {

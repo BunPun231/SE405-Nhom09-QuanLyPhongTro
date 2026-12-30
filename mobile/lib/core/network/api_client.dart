@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../offline/face_store.dart';
 import '../offline/gate_scans.dart';
 import '../offline/local_cipher.dart';
+import '../offline/offline_answers.dart';
 import '../offline/offline_cache.dart';
 import '../offline/outbox.dart';
 import 'api_exception.dart';
@@ -358,6 +359,17 @@ class ApiClient {
     final key = offlineCache ? OfflineCache.keyFor(uri, userId: userId, tenantId: _tenantId) : null;
     final hasCopy = key != null && OfflineCache.has(key);
     final quiet = OfflineQuiet.current;
+    // Danh sách có lọc/tìm/phân trang: mất mạng thì tự lọc trên danh sách đầy đủ đã tải sẵn.
+    String? keyOf(Uri u) => OfflineCache.keyFor(u, userId: userId, tenantId: _tenantId);
+    final canAnswer = offlineCache && quiet == null && OfflineAnswers.canAnswer(uri, keyOf);
+    final reuseFor = quiet?.reuseFor;
+    if (reuseFor != null && hasCopy) {
+      final savedAt = OfflineCache.savedAtOf(key);
+      if (savedAt != null && DateTime.now().difference(savedAt) < reuseFor) {
+        final copy = await OfflineCache.read(key);
+        if (copy != null) return copy.data;
+      }
+    }
     final startedAt = DateTime.now();
     final repliesAtStart = OfflineStatus.replies;
     final session = _session;
@@ -373,16 +385,16 @@ class ApiClient {
 
     http.Response response;
     try {
-      response = await _send(() => request, timeout: hasCopy ? offlineFallbackTimeout : _timeout);
+      response = await _send(() => request, timeout: hasCopy || canAnswer ? offlineFallbackTimeout : _timeout);
     } on ApiException catch (e) {
       if (e.isNetworkError) quiet?.wentOffline = true;
-      if (!e.isNetworkError || key == null) rethrow;
-      if (hasCopy) {
+      if (!e.isNetworkError || (key == null && !canAnswer)) rethrow;
+      if (hasCopy || canAnswer) {
         // Mạng chậm: request có thể xong sau đó, khi ấy cập nhật bản lưu cho lần sau.
         // Đã đăng xuất hoặc đổi tài khoản trong lúc chờ thì bỏ, không ghi lại dữ liệu của người trước.
         request.then((r) {
           _noteReached(r);
-          if (_session != session || _accessToken == null) return;
+          if (key == null || _session != session || _accessToken == null) return;
           if (r.statusCode == 304) {
             OfflineCache.touch(key);
           } else if (r.statusCode >= 200 && r.statusCode < 300) {
@@ -398,7 +410,9 @@ class ApiClient {
           }).ignore();
         }
       }
-      final copy = await OfflineCache.read(key);
+      var copy = key == null ? null : await OfflineCache.read(key);
+      final answer = canAnswer ? await OfflineAnswers.answer(uri, keyOf) : null;
+      if (answer != null && (copy == null || answer.savedAt.isAfter(copy.savedAt))) copy = answer;
       if (copy == null) {
         throw const ApiException(ApiMessages.noOfflineData, isNetworkError: true);
       }
