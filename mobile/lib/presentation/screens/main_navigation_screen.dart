@@ -139,7 +139,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     );
     // Hỏi trước khi xóa phiên: người dùng có thể muốn đợi gửi xong, hoặc đang mất mạng
     // nên đăng xuất rồi sẽ không vào lại được.
-    final offline = OfflineStatus.savedAt.value != null;
+    final offline = OfflineStatus.disconnected.value;
     if ((queued > 0 || offline) && (!mounted || !await _confirmLogout(queued, offline: offline))) return;
     await ApiClient.logout();
     final prefs = await SharedPreferences.getInstance();

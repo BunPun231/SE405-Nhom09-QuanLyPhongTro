@@ -7,7 +7,6 @@ import '../../../../core/offline/offline_writes.dart';
 import '../../../../core/services/meter_reading_service.dart';
 import '../../../../core/utils/media_helper.dart';
 import 'meter_widgets.dart';
-import '../../../widgets/online_only.dart';
 
 enum _OcrState { idle, running, done, failed, timeout }
 
@@ -378,17 +377,17 @@ class _MeterSubmitScreenState extends State<MeterSubmitScreen> {
                       child: Container(
                         color: Colors.black.withValues(alpha: 0.45),
                         alignment: Alignment.center,
-                        child: const Column(
+                        child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            SizedBox(
+                            const SizedBox(
                                 width: 28,
                                 height: 28,
                                 child: CircularProgressIndicator(color: Colors.white, strokeWidth: 3)),
-                            SizedBox(height: 10),
-                            Text('Đang nhận diện chỉ số…',
+                            const SizedBox(height: 10),
+                            const Text('Đang nhận diện chỉ số…',
                                 style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700)),
-                            Text('Tối đa 5 giây', style: TextStyle(color: Colors.white, fontSize: 12)),
+                            Text('Tối đa ${MeterRules.ocrTimeout.inSeconds} giây', style: const TextStyle(color: Colors.white, fontSize: 12)),
                           ],
                         ),
                       ),
@@ -477,13 +476,13 @@ class _MeterSubmitScreenState extends State<MeterSubmitScreen> {
       case _OcrState.failed:
         child = MeterNotice.warning(
           _ocrMessage ?? '',
-          trailing: OnlineOnly(child: TextButton(onPressed: _runOcr, child: const Text('Thử lại'))),
+          trailing: TextButton(onPressed: _runOcr, child: const Text('Thử lại')),
         );
         break;
       case _OcrState.timeout:
         child = MeterNotice.warning(
           _ocrMessage ?? '',
-          trailing: OnlineOnly(child: TextButton(onPressed: _runOcr, child: const Text('Thử lại'))),
+          trailing: TextButton(onPressed: _runOcr, child: const Text('Thử lại')),
         );
         break;
       case _OcrState.done:

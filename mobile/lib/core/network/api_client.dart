@@ -261,8 +261,14 @@ class ApiClient {
     return headers;
   }
 
+  /// 502/503/504 có thể do proxy trả thay máy chủ nên không tính là đã có mạng.
+  static void _noteReached(http.Response response) {
+    if (!const {502, 503, 504}.contains(response.statusCode)) OfflineStatus.reached();
+  }
+
   static dynamic _processResponse(http.Response response) {
     final status = response.statusCode;
+    _noteReached(response);
 
     if (status == 401) {
       final err = _errorFrom(response);
@@ -324,7 +330,7 @@ class ApiClient {
     try {
       return await request().timeout(timeout);
     } on TimeoutException {
-      throw const ApiException(ApiMessages.timeout, isNetworkError: true);
+      throw const ApiException(ApiMessages.timeout, isNetworkError: true, isTimeout: true);
     } on SocketException {
       throw const ApiException(ApiMessages.network, isNetworkError: true);
     } on HandshakeException {
@@ -353,6 +359,7 @@ class ApiClient {
     final hasCopy = key != null && OfflineCache.has(key);
     final quiet = OfflineQuiet.current;
     final startedAt = DateTime.now();
+    final repliesAtStart = OfflineStatus.replies;
     final session = _session;
     // Chỉ lượt tải sẵn mới hỏi theo ETag: bản lưu đã bỏ CCCD nên không trả cho màn hình khi đang có mạng.
     final etag = quiet != null && hasCopy ? await OfflineCache.etagOf(key) : null;
@@ -374,6 +381,7 @@ class ApiClient {
         // Mạng chậm: request có thể xong sau đó, khi ấy cập nhật bản lưu cho lần sau.
         // Đã đăng xuất hoặc đổi tài khoản trong lúc chờ thì bỏ, không ghi lại dữ liệu của người trước.
         request.then((r) {
+          _noteReached(r);
           if (_session != session || _accessToken == null) return;
           if (r.statusCode == 304) {
             OfflineCache.touch(key);
@@ -381,12 +389,20 @@ class ApiClient {
             OfflineCache.write(key, _processResponse(r), etag: r.headers['etag']);
           }
         }, onError: (_) {}).ignore();
+        // Chờ thêm cho đủ thời gian thường lệ mà vẫn hỏng thì mới coi là mất mạng.
+        if (e.isTimeout && quiet == null) {
+          _send(() => request, timeout: _timeout - offlineFallbackTimeout).then((_) {}, onError: (Object late) {
+            if (_session == session && late is ApiException && late.isNetworkError) {
+              OfflineStatus.lost(repliesAtStart: repliesAtStart);
+            }
+          }).ignore();
+        }
       }
       final copy = await OfflineCache.read(key);
       if (copy == null) {
         throw const ApiException(ApiMessages.noOfflineData, isNetworkError: true);
       }
-      if (quiet == null) OfflineStatus.showingCache(copy.savedAt);
+      if (quiet == null) OfflineStatus.showingCache(copy.savedAt, slow: e.isTimeout);
       return copy.data;
     }
 

@@ -158,10 +158,10 @@ class ConsumptionPoint {
   ConsumptionPoint(this.monthKey, this.consumption, {this.meterReset = false});
 }
 
-/// OCR quá 5 giây (BR71.2) — chuyển sang nhập tay.
+/// OCR quá giờ chờ (BR71.2) — chuyển sang nhập tay.
 class OcrTimeoutException implements Exception {
   @override
-  String toString() => 'Nhận diện quá 5 giây. Vui lòng nhập chỉ số bằng tay.';
+  String toString() => 'Nhận diện quá ${MeterRules.ocrTimeout.inSeconds} giây. Vui lòng nhập chỉ số bằng tay.';
 }
 
 /// Quy tắc nghiệp vụ thuần (không gọi mạng) để dễ kiểm thử.
@@ -174,8 +174,9 @@ class MeterRules {
   /// Ngưỡng cảnh báo đỏ "Kết quả có thể không chính xác" (BR71.4).
   static const double lowConfidenceThreshold = 70;
 
-  /// Giới hạn thời gian OCR (BR71.2).
-  static const Duration ocrTimeout = Duration(seconds: 5);
+  /// Giới hạn thời gian OCR (BR71.2). SRS ghi 5 giây, nhưng gồm cả tải ảnh lên và chờ
+  /// Gemini đọc nên thường không kịp; người dùng vẫn bỏ qua để nhập tay được bất cứ lúc nào.
+  static const Duration ocrTimeout = Duration(seconds: 30);
 
   /// Ngưỡng tiêu thụ bất thường so với trung bình 3 tháng (BR70.7).
   static const double anomalyFactor = 1.3;
@@ -393,7 +394,7 @@ class MeterReadingApi {
     return MeterReading.fromJson(Map<String, dynamic>.from(data as Map));
   }
 
-  /// UC71: nhận diện số từ ảnh. Quá 5 giây → [OcrTimeoutException].
+  /// UC71: nhận diện số từ ảnh. Quá [timeout] → [OcrTimeoutException].
   static Future<OcrSuggestion> recognize({
     required int roomId,
     required int serviceId,
@@ -409,7 +410,8 @@ class MeterReadingApi {
         'billingMonth': billingMonth,
         'base64Image': base64Image,
         'mimeType': mimeType,
-      }).timeout(timeout);
+        // Dài hơn [timeout] để luôn hết giờ ở dưới, ra đúng câu báo của OCR.
+      }, timeout: timeout + const Duration(seconds: 5)).timeout(timeout);
       return OcrSuggestion.fromJson(Map<String, dynamic>.from(data as Map));
     } on TimeoutException {
       throw OcrTimeoutException();

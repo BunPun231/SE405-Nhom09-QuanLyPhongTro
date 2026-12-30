@@ -215,13 +215,36 @@ class OfflineStatus {
 
   static final savedAt = ValueNotifier<DateTime?>(null);
 
+  /// Thật sự không tới được máy chủ: chỉ khi này mới khóa các nút cần mạng. Mạng chậm thì
+  /// màn hình hiện bản lưu ([savedAt] khác null) nhưng giá trị này vẫn là false.
+  static final disconnected = ValueNotifier<bool>(false);
+
   /// Lần gần nhất một màn hình được trả bản lưu.
   static DateTime? _lastServed;
 
-  static void showingCache(DateTime time) {
+  /// Số lần máy chủ đã trả lời. Đếm thay vì so giờ, vì hai mốc sát nhau có thể trùng giờ.
+  static int _replies = 0;
+  static int get replies => _replies;
+
+  /// [slow]: hiện bản lưu vì máy chủ trả lời chậm, chưa biết có mất mạng hay không.
+  static void showingCache(DateTime time, {bool slow = false}) {
+    if (!slow) disconnected.value = true;
     _lastServed = DateTime.now();
     final current = savedAt.value;
     if (current == null || time.isBefore(current)) savedAt.value = time;
+  }
+
+  /// Máy chủ vừa trả lời: mở lại các nút, còn banner giữ nguyên vì màn hình vẫn hiện bản lưu.
+  static void reached() {
+    _replies++;
+    disconnected.value = false;
+  }
+
+  /// Request chậm cuối cùng cũng hỏng. Bỏ qua nếu sau khi nó bắt đầu ([repliesAtStart]) máy chủ
+  /// đã trả lời request khác, hoặc không còn màn hình nào hiện bản lưu.
+  static void lost({required int repliesAtStart}) {
+    if (savedAt.value == null || _replies != repliesAtStart) return;
+    disconnected.value = true;
   }
 
   /// Dữ liệu đã đến từ máy chủ. Có [requestStartedAt] thì chỉ tắt banner khi request đó
@@ -231,6 +254,7 @@ class OfflineStatus {
     final served = _lastServed;
     if (requestStartedAt != null && served != null && requestStartedAt.isBefore(served)) return;
     _lastServed = null;
+    disconnected.value = false;
     if (savedAt.value != null) savedAt.value = null;
   }
 }
