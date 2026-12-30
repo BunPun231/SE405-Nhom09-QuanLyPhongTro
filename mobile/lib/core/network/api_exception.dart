@@ -10,12 +10,16 @@ class ApiException implements Exception {
   /// true khi không tới được máy chủ (mất mạng, hết giờ chờ), khác với lỗi máy chủ trả về.
   final bool isNetworkError;
 
+  /// true khi hết giờ chờ: có thể chỉ là mạng chậm, chưa chắc đã mất mạng.
+  final bool isTimeout;
+
   const ApiException(
     this.message, {
     int? statusCode,
     int? status,
     this.code,
     this.isNetworkError = false,
+    this.isTimeout = false,
   }) : statusCode = statusCode ?? status;
 
   /// Tên cũ của [statusCode].

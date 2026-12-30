@@ -9,6 +9,7 @@ import 'package:room_rental_mobile/core/network/api_client.dart';
 import 'package:room_rental_mobile/core/offline/offline_cache.dart';
 import 'package:room_rental_mobile/core/offline/offline_store.dart';
 import 'package:room_rental_mobile/presentation/widgets/offline_banner.dart';
+import 'package:room_rental_mobile/presentation/widgets/online_only.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -64,6 +65,7 @@ void main() {
       final data = await _with(s, () => ApiClient.get('/api/motels/1'));
       expect(data, {'id': 1, 'name': 'Khu A'});
       expect(OfflineStatus.savedAt.value, isNotNull);
+      expect(OfflineStatus.disconnected.value, isTrue);
 
       s.online = true;
       await _with(s, () => ApiClient.get('/api/motels/1'));
@@ -105,11 +107,39 @@ void main() {
       expect(sw.elapsedMilliseconds, lessThan(300));
       expect(data, {'id': 1, 'name': 'Khu A'});
       expect(OfflineStatus.savedAt.value, isNotNull);
+      expect(OfflineStatus.disconnected.value, isFalse, reason: 'mạng chậm thì không khóa nút');
 
       // Request chậm vẫn chạy tiếp và cập nhật bản lưu cho lần sau.
       await Future<void>.delayed(const Duration(milliseconds: 400));
       final key = (await store.index()).keys.single;
       expect((await OfflineCache.read(key))!.data, {'id': 1, 'name': 'Khu A (mới)'});
+    });
+
+    test('mạng yếu rồi hỏng hẳn: lúc đó mới coi là mất mạng', () async {
+      await _with(_Server(), () => ApiClient.get('/api/motels/1'));
+      ApiClient.offlineFallbackTimeout = const Duration(milliseconds: 50);
+      addTearDown(() => ApiClient.offlineFallbackTimeout = const Duration(seconds: 5));
+      final dying = MockClient((_) => Future.delayed(
+          const Duration(milliseconds: 200), () => throw const SocketException('Connection reset')));
+      await http.runWithClient(() => ApiClient.get('/api/motels/1'), () => dying);
+      expect(OfflineStatus.disconnected.value, isFalse);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(OfflineStatus.disconnected.value, isTrue);
+    });
+
+    test('đang mất mạng mà gửi được dữ liệu thì mở lại nút', () async {
+      OfflineStatus.showingCache(DateTime.now());
+      expect(OfflineStatus.disconnected.value, isTrue);
+      await _with(_Server(), () => ApiClient.post('/api/x'));
+      expect(OfflineStatus.disconnected.value, isFalse);
+    });
+
+    test('request chậm hỏng muộn không khóa nút nếu máy chủ vừa trả lời request khác', () async {
+      final started = OfflineStatus.replies;
+      OfflineStatus.showingCache(DateTime.now(), slow: true);
+      OfflineStatus.reached();
+      OfflineStatus.lost(repliesAtStart: started);
+      expect(OfflineStatus.disconnected.value, isFalse);
     });
 
     test('không lưu thông tin chuyển khoản, khuôn mặt, hoặc khi gọi fresh', () async {
@@ -243,5 +273,29 @@ void main() {
     await tester.pump();
     expect(find.textContaining('Đang offline'), findsNothing);
     expect(find.text('Chi tiết'), findsOneWidget);
+  });
+
+  testWidgets('nút cần mạng: mạng chậm vẫn bấm được, mất mạng thì khóa', (tester) async {
+    addTearDown(OfflineStatus.backOnline);
+    var taps = 0;
+    await tester.pumpWidget(MaterialApp(
+      builder: (_, child) => OfflineBanner(child: child!),
+      home: Scaffold(
+        body: OnlineOnly(child: ElevatedButton(onPressed: () => taps++, child: const Text('Lưu'))),
+      ),
+    ));
+    OfflineStatus.showingCache(DateTime(2026, 12, 26, 9, 5), slow: true);
+    await tester.pump();
+    expect(find.text('Mạng chậm, đang xem bản lưu lúc 09:05 26/12'), findsOneWidget);
+    await tester.tap(find.text('Lưu'));
+    expect(taps, 1);
+
+    OfflineStatus.showingCache(DateTime(2026, 12, 26, 9, 5));
+    await tester.pump();
+    expect(find.textContaining('Đang offline'), findsOneWidget);
+    await tester.tap(find.text('Lưu'), warnIfMissed: false);
+    await tester.pump();
+    expect(taps, 1);
+    expect(find.text(OnlineOnly.message), findsOneWidget);
   });
 }

@@ -36,4 +36,5 @@
 ## Lưu ý
 
 - Chỉ xem được dữ liệu app đã tải khi còn mạng.
+- Mạng chậm (máy chủ trả lời quá 5 giây) thì app hiện bản lưu và báo "Mạng chậm", các nút vẫn bấm được. Nút chỉ mờ khi mất kết nối.
 - Mục kèm ảnh chỉ gửi lên được khi server đã có khóa Cloudinary.

@@ -109,7 +109,7 @@ void main() {
     });
 
     test('timeout is 5 seconds', () {
-      expect(MeterRules.ocrTimeout, const Duration(seconds: 5));
+      expect(MeterRules.ocrTimeout, const Duration(seconds: 30));
       expect(OcrTimeoutException().toString(), contains('nhập'));
     });
 

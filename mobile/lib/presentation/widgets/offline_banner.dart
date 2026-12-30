@@ -10,17 +10,19 @@ class OfflineBanner extends StatelessWidget {
   final Widget child;
   const OfflineBanner({super.key, required this.child});
 
-  static String label(DateTime savedAt) {
+  static String label(DateTime savedAt, {bool slow = false}) {
     String two(int v) => v.toString().padLeft(2, '0');
-    return 'Đang offline, cập nhật lúc ${two(savedAt.hour)}:${two(savedAt.minute)} '
+    return '${slow ? 'Mạng chậm, đang xem bản lưu' : 'Đang offline, cập nhật'} lúc ${two(savedAt.hour)}:${two(savedAt.minute)} '
         '${two(savedAt.day)}/${two(savedAt.month)}';
   }
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<DateTime?>(
-      valueListenable: OfflineStatus.savedAt,
-      builder: (context, savedAt, _) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([OfflineStatus.savedAt, OfflineStatus.disconnected]),
+      builder: (context, _) {
+        final savedAt = OfflineStatus.savedAt.value;
+        final slow = !OfflineStatus.disconnected.value;
         final offline = savedAt != null;
         return Column(
           children: [
@@ -39,7 +41,7 @@ class OfflineBanner extends StatelessWidget {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              label(savedAt),
+                              label(savedAt, slow: slow),
                               style: const TextStyle(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w600,
