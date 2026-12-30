@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/offline/outbox.dart';
 import '../../../../core/services/meter_reading_service.dart';
 import '../../tenant/meter/meter_widgets.dart';
 import '../../../widgets/online_only.dart';
@@ -13,6 +14,9 @@ class MeterReviewEntry {
   final String serviceName;
   final String? unit;
   final MeterReading? reading;
+
+  /// Số vừa ghi còn nằm trên máy, thay cho [reading] tới khi gửi xong.
+  final OutboxItem? queued;
 
   /// Chỉ số cũ suy ra từ kỳ đã duyệt gần nhất (khi chưa có bản ghi kỳ này).
   final double? knownOldReading;
@@ -27,6 +31,7 @@ class MeterReviewEntry {
     required this.serviceName,
     this.unit,
     this.reading,
+    this.queued,
     this.knownOldReading,
     this.average,
   });
@@ -34,8 +39,9 @@ class MeterReviewEntry {
   /// Tiêu thụ vượt 130% trung bình (BR70.7) → không được duyệt nhanh.
   bool get isHighConsumption => MeterRules.isHighConsumption(reading?.consumption, average);
 
-  /// Khóa trạng thái để lọc: PENDING / APPROVED / REJECTED / MISSING.
+  /// Khóa trạng thái để lọc: PENDING / APPROVED / REJECTED / QUEUED / MISSING.
   String get statusKey {
+    if (queued != null) return MeterStatus.queued;
     final r = reading;
     if (r == null) return 'MISSING';
     if (r.isPending) return MeterStatus.pending;
@@ -62,7 +68,9 @@ class MeterReviewCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final r = entry.reading;
+    final queued = entry.queued;
+    // Có số mới chờ gửi thì không hiện (và không cho duyệt) bản cũ trên máy chủ.
+    final r = queued == null ? entry.reading : null;
     final high = entry.isHighConsumption;
     final unit = (entry.unit == null || entry.unit!.isEmpty) ? '' : ' ${entry.unit}';
 
@@ -92,7 +100,7 @@ class MeterReviewCard extends StatelessWidget {
                   ],
                 ),
               ),
-              MeterStatusBadge(r?.status),
+              MeterStatusBadge(queued != null ? MeterStatus.queued : r?.status),
             ],
           ),
           const SizedBox(height: 12),
@@ -105,8 +113,13 @@ class MeterReviewCard extends StatelessWidget {
                     value: MeterRules.formatReading(entry.knownOldReading),
                   ),
                 ),
-                const Expanded(
-                  child: MeterNumber(label: 'Chỉ số mới', value: 'Chưa ghi', color: AppColors.textSecondaryLight),
+                Expanded(
+                  child: queued == null
+                      ? const MeterNumber(label: 'Chỉ số mới', value: 'Chưa ghi', color: AppColors.textSecondaryLight)
+                      : MeterNumber(
+                          label: 'Chỉ số mới',
+                          value: '${MeterRules.formatReading(QueuedMeters.valueOf(queued))}$unit',
+                        ),
                 ),
               ],
             )
@@ -153,6 +166,7 @@ class MeterReviewCard extends StatelessWidget {
                 ),
               ],
             ),
+          if (queued != null) MeterQueuedNote(queued),
           if (r != null && high) ...[
             const SizedBox(height: 12),
             MeterNotice.danger('Tiêu thụ vượt 130% trung bình 3 tháng. Hãy đối chiếu ảnh kỹ trước khi duyệt.'),
@@ -178,7 +192,7 @@ class MeterReviewCard extends StatelessWidget {
         child: OutlinedButton.icon(
           onPressed: busy ? null : onRecord,
           icon: const Icon(Icons.photo_camera_outlined, size: 18),
-          label: Text(r == null ? 'Tự chốt số' : 'Tự chốt lại số'),
+          label: Text(entry.queued != null ? 'Sửa số' : r == null ? 'Tự chốt số' : 'Tự chốt lại số'),
           style: OutlinedButton.styleFrom(
             minimumSize: const Size(0, 48),
             foregroundColor: AppColors.primary,

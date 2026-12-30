@@ -237,17 +237,17 @@ void main() {
       expect((kept.failed, kept.attempts), (false, 0));
     });
 
-    test('500 năm lần thì đánh dấu lỗi, bấm thử lại thì gửi được', () async {
+    test('500 mười lần thì đánh dấu lỗi, bấm thử lại thì gửi được', () async {
       final s = _Server();
       await queue(s, 100);
       s.onPost = (_) => _json({}, 500);
-      for (var i = 0; i < 4; i++) {
+      for (var i = 0; i < Outbox.maxAttempts - 1; i++) {
         expect(await s.use(Outbox.flush), FlushResult.retryLater);
       }
       expect(Outbox.items.value.single.failed, isFalse);
       await s.use(Outbox.flush);
       final item = Outbox.items.value.single;
-      expect((item.failed, item.attempts), (true, 5));
+      expect((item.failed, item.attempts), (true, Outbox.maxAttempts));
       expect(item.error, ApiMessages.forStatus(500));
       expect(await s.use(Outbox.flush), FlushResult.idle);
 
@@ -539,11 +539,11 @@ void main() {
         runner.start();
         await tester.pump(const Duration(milliseconds: 100));
         expect(s.posts, hasLength(1));
-        await tester.pump(const Duration(seconds: 30));
+        await tester.pump(const Duration(seconds: 10));
         expect(s.posts, hasLength(2));
-        await tester.pump(const Duration(seconds: 30));
+        await tester.pump(const Duration(seconds: 10));
         expect(s.posts, hasLength(2));
-        await tester.pump(const Duration(seconds: 30));
+        await tester.pump(const Duration(seconds: 10));
         expect(s.posts, hasLength(3));
 
         s.online = true;

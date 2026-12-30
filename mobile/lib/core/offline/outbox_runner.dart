@@ -11,10 +11,9 @@ import 'outbox.dart';
 class OutboxRunner with WidgetsBindingObserver {
   static const newItemDelay = Duration(seconds: 3);
   static const delays = [
+    Duration(seconds: 10),
+    Duration(seconds: 20),
     Duration(seconds: 30),
-    Duration(seconds: 60),
-    Duration(seconds: 120),
-    Duration(seconds: 300),
   ];
 
   Timer? _timer;
@@ -23,15 +22,18 @@ class OutboxRunner with WidgetsBindingObserver {
   int _step = 0;
   bool _active = false;
   bool _wasOffline = false;
+  bool _wasDisconnected = false;
 
   void start() {
     _active = true;
     OfflineWrites.registerSenders();
     _known = _waiting();
     _wasOffline = OfflineStatus.savedAt.value != null;
+    _wasDisconnected = OfflineStatus.disconnected.value;
     WidgetsBinding.instance.addObserver(this);
     Outbox.items.addListener(_onItems);
     OfflineStatus.savedAt.addListener(_onBanner);
+    OfflineStatus.disconnected.addListener(_onBanner);
     _sentSub = Outbox.sent.listen((_) => _step = 0);
     _run();
   }
@@ -42,6 +44,7 @@ class OutboxRunner with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     Outbox.items.removeListener(_onItems);
     OfflineStatus.savedAt.removeListener(_onBanner);
+    OfflineStatus.disconnected.removeListener(_onBanner);
     _sentSub?.cancel();
   }
 
@@ -57,8 +60,12 @@ class OutboxRunner with WidgetsBindingObserver {
 
   void _onBanner() {
     final offline = OfflineStatus.savedAt.value != null;
-    if (_wasOffline && !offline) _runNow();
+    final disconnected = OfflineStatus.disconnected.value;
+    final back = (_wasOffline && !offline) || (_wasDisconnected && !disconnected);
     _wasOffline = offline;
+    _wasDisconnected = disconnected;
+    // Một lần có mạng lại đổi cả hai giá trị: đang gửi rồi thì thôi.
+    if (back && !Outbox.flushing.value) _runNow();
   }
 
   /// Mục mới (hoặc vừa bấm "Thử lại") thì gửi sớm; hết mục chờ thì bỏ hẹn giờ.

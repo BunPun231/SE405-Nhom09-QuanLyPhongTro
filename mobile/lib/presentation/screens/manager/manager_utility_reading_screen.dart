@@ -3,12 +3,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../../core/constants/app_colors.dart';
+import '../../../core/offline/offline_cache.dart';
 import '../../../core/offline/offline_writes.dart';
 import '../../../core/offline/outbox.dart';
 import '../../../core/services/meter_reading_service.dart';
 import '../../../core/services/motel_service.dart';
 import '../../../core/services/service_service.dart';
-import '../../widgets/outbox_list.dart';
 import '../tenant/meter/meter_history_view.dart';
 import '../tenant/meter/meter_room_sheet.dart';
 import '../tenant/meter/meter_submit_screen.dart';
@@ -37,6 +37,7 @@ class _StatusFilter {
 const _filters = [
   _StatusFilter(MeterStatus.pending, 'Chờ duyệt'),
   _StatusFilter('MISSING', 'Chưa ghi'),
+  _StatusFilter(MeterStatus.queued, 'Chờ gửi'),
   _StatusFilter(MeterStatus.rejected, 'Từ chối'),
   _StatusFilter(MeterStatus.approved, 'Đã duyệt'),
   _StatusFilter('ALL', 'Tất cả'),
@@ -60,6 +61,8 @@ class _ManagerUtilityReadingScreenState extends State<ManagerUtilityReadingScree
   final Set<int> _busyIds = {};
   bool _bulkBusy = false;
   StreamSubscription<OutboxItem>? _sentSub;
+  final _queued = QueuedMeters();
+  bool _wasOffline = OfflineStatus.savedAt.value != null;
 
   @override
   void initState() {
@@ -68,12 +71,36 @@ class _ManagerUtilityReadingScreenState extends State<ManagerUtilityReadingScree
     _loadMotels();
     _sentSub = Outbox.sent
         .where((i) => i.kind == OfflineWrites.meterKind)
-        .listen((_) => _refreshReadings(quiet: true));
+        .listen((i) {
+      _queued.keep(i);
+      _refreshReadings(quiet: true);
+    });
+    Outbox.items.addListener(_onQueue);
+    OfflineStatus.savedAt.addListener(_onBanner);
+  }
+
+  void _onQueue() {
+    if (mounted) setState(() {});
+  }
+
+  /// Có mạng lại: thay bản lưu đang hiện bằng số mới trên máy chủ.
+  void _onBanner() {
+    final offline = OfflineStatus.savedAt.value != null;
+    final back = _wasOffline && !offline;
+    _wasOffline = offline;
+    if (!back || _loading) return;
+    if (_error == null) {
+      _refreshReadings(quiet: true);
+    } else {
+      _motels.isEmpty ? _loadMotels() : _fetch();
+    }
   }
 
   @override
   void dispose() {
     _sentSub?.cancel();
+    Outbox.items.removeListener(_onQueue);
+    OfflineStatus.savedAt.removeListener(_onBanner);
     super.dispose();
   }
 
@@ -202,13 +229,15 @@ class _ManagerUtilityReadingScreenState extends State<ManagerUtilityReadingScree
             .where((r) => r.roomId == room.id && r.serviceId == svc.id && r.isApproved && r.monthKey.compareTo(_monthKey) < 0)
             .toList()
           ..sort((a, b) => b.monthKey.compareTo(a.monthKey));
+        final reading = candidates.isEmpty ? null : candidates.first;
         result.add(MeterReviewEntry(
           roomId: room.id,
           roomLabel: room.roomNumber,
           serviceId: svc.id,
           serviceName: svc.name,
           unit: svc.unit,
-          reading: candidates.isEmpty ? null : candidates.first,
+          reading: reading,
+          queued: _queued.find(roomId: room.id, serviceId: svc.id, monthKey: _monthKey, reading: reading),
           knownOldReading: past.isEmpty ? null : past.first.newReading,
           average: MeterRules.averageConsumption(
             _readings,
@@ -290,6 +319,7 @@ class _ManagerUtilityReadingScreenState extends State<ManagerUtilityReadingScree
           monthKey: _monthKey,
           knownOldReading: e.knownOldReading,
           existing: e.reading,
+          queued: e.queued,
           isManager: true,
         ),
       ),
@@ -315,6 +345,7 @@ class _ManagerUtilityReadingScreenState extends State<ManagerUtilityReadingScree
             unit: e.unit,
             oldReading: e.knownOldReading ?? e.reading?.oldReading,
             reading: e.reading,
+            queued: e.queued,
           ),
       ],
     );
@@ -495,11 +526,13 @@ class _ManagerUtilityReadingScreenState extends State<ManagerUtilityReadingScree
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
         children: [
-          const OutboxList(kind: OfflineWrites.meterKind),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
-              children: _filters.map((f) {
+              // "Chờ gửi" chỉ hiện khi có số còn nằm trên máy.
+              children: _filters
+                  .where((f) => f.key != MeterStatus.queued || _filter == f.key || (counts[f.key] ?? 0) > 0)
+                  .map((f) {
                 final n = f.key == 'ALL' ? entries.length : (counts[f.key] ?? 0);
                 final selected = _filter == f.key;
                 return Padding(

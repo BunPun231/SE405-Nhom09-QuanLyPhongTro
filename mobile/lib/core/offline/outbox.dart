@@ -40,7 +40,7 @@ String newOutboxId() {
 class Outbox {
   Outbox._();
 
-  static const maxAttempts = 5;
+  static const maxAttempts = 10;
 
   static OutboxStore? _store;
   static Future<void>? _opening;
