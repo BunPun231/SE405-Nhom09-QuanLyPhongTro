@@ -1,5 +1,7 @@
 import 'package:zxing2/qrcode.dart' hide BarcodeFormat;
 import 'dart:io';
+import 'dart:math';
+
 import 'package:flutter/foundation.dart';
 import 'package:google_mlkit_barcode_scanning/google_mlkit_barcode_scanning.dart';
 import 'package:image/image.dart' as img;
@@ -46,8 +48,8 @@ class CccdQrService {
         }
       }
 
-      // Tầng 2: Crop góc trên bên phải, thử các biến thể gentler (1x và 2x, contrast 1.0 và 1.2, viền trắng 32px)
-      debugPrint('CCCD QR (Tầng 2): Không tìm thấy ở tầng 1, thử crop góc trên bên phải với biến thể 1x và 2x gentler...');
+      // Tầng 2: Crop góc trên bên phải, thử Red channel tự nhiên (1x, 2x) trước, sau đó threshold smudge-safe (85, 100, 175, 190) trên 2x
+      debugPrint('CCCD QR (Tầng 2): Không tìm thấy ở tầng 1, thử Red channel tự nhiên và smudge-safe thresholds...');
       
       final bytes = await File(imagePath).readAsBytes();
       final original = img.decodeImage(bytes);
@@ -68,69 +70,118 @@ class CccdQrService {
             ? img.copyResize(qrCorner, width: effectiveCropW, height: effectiveCropH)
             : qrCorner;
         
-        // Variant 1x
-        final scaled1x = img.copyResize(resizedCorner, width: resizedCorner.width * 2, height: resizedCorner.height * 2);
-        final gray1x = img.grayscale(scaled1x);
-        final bordered1x = img.Image(width: gray1x.width + 64, height: gray1x.height + 64);
-        img.fill(bordered1x, color: img.ColorRgb8(255, 255, 255));
-        img.compositeImage(bordered1x, gray1x, dstX: 32, dstY: 32);
+        // 1. Extract Red channel 1x (natural grayscale)
+        final red1x = img.Image(width: resizedCorner.width, height: resizedCorner.height);
+        for (int y = 0; y < resizedCorner.height; y++) {
+          for (int x = 0; x < resizedCorner.width; x++) {
+            final pixel = resizedCorner.getPixel(x, y);
+            final red = pixel.r.toInt();
+            red1x.setPixelRgba(x, y, red, red, red, 255);
+          }
+        }
 
-        final tempCornerPath = '${imagePath}_qr_corner.png';
-        final tempFile = File(tempCornerPath);
-        await tempFile.writeAsBytes(img.encodePng(bordered1x));
+        // 2. Extract Red channel 2x (upscale cubic)
+        final red2x = img.copyResize(
+          red1x, 
+          width: red1x.width * 2, 
+          height: red1x.height * 2, 
+          interpolation: img.Interpolation.cubic
+        );
 
-        // Variant 2x (contrast 1.2)
-        final scaled2x = img.copyResize(resizedCorner, width: resizedCorner.width * 3, height: resizedCorner.height * 3);
-        final gray2x = img.grayscale(scaled2x);
-        final contrasted2x = img.adjustColor(gray2x, contrast: 1.2);
-        final bordered2x = img.Image(width: contrasted2x.width + 64, height: contrasted2x.height + 64);
-        img.fill(bordered2x, color: img.ColorRgb8(255, 255, 255));
-        img.compositeImage(bordered2x, contrasted2x, dstX: 32, dstY: 32);
+        // Helper to add 32px white border
+        img.Image addBorder(img.Image src) {
+          final bordered = img.Image(width: src.width + 64, height: src.height + 64);
+          img.fill(bordered, color: img.ColorRgb8(255, 255, 255));
+          img.compositeImage(bordered, src, dstX: 32, dstY: 32);
+          return bordered;
+        }
 
+        // Build variants map (ordered)
+        final variants = <String, img.Image>{
+          'Red-1x': addBorder(red1x),
+          'Red-2x': addBorder(red2x),
+        };
+
+        // Add smudge-safe threshold variants on red2x
+        final smudgeThresholds = [85, 100, 175, 190];
+        for (final thresh in smudgeThresholds) {
+          final binary = img.Image(width: red2x.width, height: red2x.height);
+          for (int y = 0; y < red2x.height; y++) {
+            for (int x = 0; x < red2x.width; x++) {
+              final gray = red2x.getPixel(x, y).r.toInt();
+              final binaryVal = gray < thresh ? 0 : 255;
+              binary.setPixelRgba(x, y, binaryVal, binaryVal, binaryVal, 255);
+            }
+          }
+          variants['Red-2x-Thresh$thresh'] = addBorder(binary);
+        }
 
         final reader = QRCodeReader();
+        String? qrText;
+        String? successVariant;
 
-        // Helper function to decode zxing with binarizer
-        String? tryZxing(img.Image imgSource, String variantName, bool useGlobalHist) {
-          try {
-            final width = imgSource.width;
-            final height = imgSource.height;
-            final luminances = Int32List(width * height);
-            for (int y = 0; y < height; y++) {
-              for (int x = 0; x < width; x++) {
-                final pixel = imgSource.getPixel(x, y);
-                luminances[y * width + x] = pixel.r.toInt();
-              }
+        // Try decode each variant with Hybrid and Global binarizers
+        for (final entry in variants.entries) {
+          final variantName = entry.key;
+          final imgSource = entry.value;
+
+          final width = imgSource.width;
+          final height = imgSource.height;
+          final luminances = Int32List(width * height);
+          for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+              final pixel = imgSource.getPixel(x, y);
+              luminances[y * width + x] = pixel.r.toInt();
             }
-            final source = RGBLuminanceSource(width, height, luminances);
-            final binarizer = useGlobalHist 
-                ? GlobalHistogramBinarizer(source) 
-                : HybridBinarizer(source);
+          }
+          final source = RGBLuminanceSource(width, height, luminances);
+
+          // Try HybridBinarizer
+          try {
+            final binarizer = HybridBinarizer(source);
             final bitmap = BinaryBitmap(binarizer);
             final result = reader.decode(bitmap);
             if (result.text.isNotEmpty) {
-              debugPrint('CCCD QR SUCCESS VIA ZXING2 [$variantName]: ${result.text}');
-              return result.text;
+              qrText = result.text;
+              successVariant = '$variantName/Hybrid';
+              debugPrint('CCCD QR SUCCESS VIA ZXING2 [$successVariant]: ${qrText.substring(0, min(50, qrText.length))}...');
+              break;
             }
           } catch (e) {
-            debugPrint('CCCD QR zxing2 [$variantName] failed: $e');
+            debugPrint('CCCD QR zxing2 [$variantName/Hybrid] failed: $e');
           }
-          return null;
-        }
 
-        // Thử lần lượt các biến thể
-        String? qrText = tryZxing(bordered1x, 'HybridBinarizer-1x', false);
-        qrText ??= tryZxing(bordered1x, 'GlobalHistogramBinarizer-1x', true);
-        qrText ??= tryZxing(bordered2x, 'HybridBinarizer-2x', false);
-        qrText ??= tryZxing(bordered2x, 'GlobalHistogramBinarizer-2x', true);
+          // Try GlobalHistogramBinarizer
+          try {
+            final binarizer = GlobalHistogramBinarizer(source);
+            final bitmap = BinaryBitmap(binarizer);
+            final result = reader.decode(bitmap);
+            if (result.text.isNotEmpty) {
+              qrText = result.text;
+              successVariant = '$variantName/Global';
+              debugPrint('CCCD QR SUCCESS VIA ZXING2 [$successVariant]: ${qrText.substring(0, min(50, qrText.length))}...');
+              break;
+            }
+          } catch (e) {
+            debugPrint('CCCD QR zxing2 [$variantName/Global] failed: $e');
+          }
+        }
 
         if (qrText != null) {
-          return _parseQrData(qrText, debugCropPath: tempCornerPath);
+          return _parseQrData(qrText, debugCropPath: null);
         }
+
+        // All failed → write Red-2x (natural grayscale) to disk for debug preview
+        final red2xImage = variants['Red-2x']!;
+        final debugPath = '${imagePath}_qr_red2x.png';
+        await File(debugPath).writeAsBytes(img.encodePng(red2xImage));
+
+        debugPrint('CCCD QR: Không đọc được mã QR sau khi thử Red channel (1x, 2x) và smudge-safe thresholds (85/100/175/190).');
+        return CccdQrResult(rawData: '', debugCropPath: debugPath);
       }
 
       debugPrint('CCCD QR: Không đọc được mã QR trên CCCD. Vui lòng chụp rõ nét góc trên bên phải thẻ hoặc nhập thông tin thủ công.');
-      return CccdQrResult(rawData: '', debugCropPath: '${imagePath}_qr_corner.png');
+      return CccdQrResult(rawData: '', debugCropPath: null);
     } catch (e) {
       debugPrint('CCCD QR Error: $e');
       return CccdQrResult(rawData: '', debugCropPath: null);
