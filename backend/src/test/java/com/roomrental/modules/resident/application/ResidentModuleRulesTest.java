@@ -60,6 +60,13 @@ class ResidentModuleRulesTest {
     }
 
     @Test
+    void onlyNumericQueriesMatchPhoneAndIdCard() {
+        assertEquals("079201001122", ResidentQueryServiceTestAccess.digits(" 079 201 001 122 "));
+        assertEquals("", ResidentQueryServiceTestAccess.digits("an1@mail.com"));
+        assertEquals("", ResidentQueryServiceTestAccess.digits(null));
+    }
+
+    @Test
     void revocationTriggersOnlyForEndedContracts() {
         assertTrue(ResidentAccessRevocationListenerTestAccess.isTrigger(event("Contract", "COMPLETE_SETTLEMENT", "CONFIRMED")));
         assertTrue(ResidentAccessRevocationListenerTestAccess.isTrigger(event("Contract", "CANCEL_CONTRACT", "CANCELED")));

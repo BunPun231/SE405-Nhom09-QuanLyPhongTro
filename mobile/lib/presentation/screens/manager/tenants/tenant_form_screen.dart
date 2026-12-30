@@ -1,11 +1,15 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/network/api_exception.dart';
+import '../../../../core/ocr/cccd_qr_service.dart';
 import '../../../../core/services/resident_service.dart';
 import '../../../../core/utils/media_helper.dart';
 import 'tenant_ui.dart';
+import '../../../widgets/ocr_image_picker.dart';
 import '../../../widgets/online_only.dart';
 
 /// UC49 (thêm khách mới) và UC53 (cập nhật hồ sơ) — màn hình toàn trang,
@@ -13,7 +17,10 @@ import '../../../widgets/online_only.dart';
 class TenantFormScreen extends StatefulWidget {
   /// null = thêm mới; khác null = chỉnh sửa hồ sơ.
   final ResidentResult? editing;
-  const TenantFormScreen({super.key, this.editing});
+
+  /// Đọc mã QR trên CCCD từ đường dẫn ảnh gốc. Chỉ thay khi kiểm thử.
+  final Future<CccdQrResult> Function(String path)? readIdCard;
+  const TenantFormScreen({super.key, this.editing, this.readIdCard});
 
   bool get isEditing => editing != null;
 
@@ -37,7 +44,6 @@ class _TenantFormScreenState extends State<TenantFormScreen> {
   PickedImage? _avatar;
 
   bool _ocrRunning = false;
-  String? _ocrMessage;
   bool _saving = false;
 
   List<LinkableContract> _contracts = const [];
@@ -88,17 +94,24 @@ class _TenantFormScreenState extends State<TenantFormScreen> {
 
   // ── Ảnh ─────────────────────────────────────────────────────────────────────
 
-  Future<void> _pickFront() async {
-    final img = await MediaHelper.pickImage(context, maxWidth: 1280, imageQuality: 75);
-    if (img == null || !mounted) return;
-    setState(() => _front = img);
-    if (!widget.isEditing) await _runOcr(img);
+  Future<void> _pickFront() => _pickIdCardPhoto((img) => _front = img);
+
+  Future<void> _pickBack() => _pickIdCardPhoto((img) => _back = img);
+
+  /// Chỉ thêm ảnh vào hồ sơ, không quét.
+  Future<void> _pickIdCardPhoto(void Function(PickedImage) assign) async {
+    final path = await pickImagePath(context);
+    if (path == null || !mounted) return;
+    await _attach(path, assign);
   }
 
-  Future<void> _pickBack() async {
-    final img = await MediaHelper.pickImage(context, maxWidth: 1280, imageQuality: 75);
-    if (img == null || !mounted) return;
-    setState(() => _back = img);
+  Future<void> _attach(String path, void Function(PickedImage) assign) async {
+    try {
+      final img = await MediaHelper.compressForUpload(path, maxSide: 1280, quality: 75);
+      if (mounted) setState(() => assign(img));
+    } catch (_) {
+      if (mounted) _snack('Không mở được ảnh. Vui lòng chọn ảnh khác.', AppColors.danger);
+    }
   }
 
   Future<void> _pickAvatar() async {
@@ -107,39 +120,82 @@ class _TenantFormScreenState extends State<TenantFormScreen> {
     setState(() => _avatar = img);
   }
 
-  /// Đọc CCCD mặt trước để điền sẵn họ tên, số CCCD, ngày sinh.
-  Future<void> _runOcr(PickedImage img) async {
-    setState(() {
-      _ocrRunning = true;
-      _ocrMessage = null;
-    });
+  static Future<CccdQrResult> _readQr(String path) async {
+    final service = CccdQrService();
     try {
-      final r = await ResidentService.ocrIdCard(base64Image: img.base64);
+      return await service.extractFromIdCard(path);
+    } finally {
+      await service.dispose();
+    }
+  }
+
+  /// Luồng của nhánh AI_OCR: chụp/chọn ảnh mặt trước → quét mã QR trên ẢNH GỐC → tự điền.
+  /// Đọc được thì dùng luôn ảnh đó làm ảnh mặt trước của hồ sơ.
+  Future<void> _pickAndOcrCccd() async {
+    final path = await pickImagePath(context);
+    if (path == null || !mounted) return;
+    setState(() => _ocrRunning = true);
+    try {
+      final r = await (widget.readIdCard ?? _readQr)(path);
       if (!mounted) return;
-      final filled = <String>[];
-      if (r.fullName.isNotEmpty) {
-        _name.text = r.fullName;
-        filled.add('họ tên');
+      if (r.idNumber == null && r.fullName == null) {
+        setState(() => _ocrRunning = false);
+        await _showQrFailed(r.debugCropPath);
+        return;
       }
-      if (r.idCardNumber.isNotEmpty) {
-        _idCard.text = r.idCardNumber;
-        filled.add('số CCCD');
-      }
-      if (r.dateOfBirth != null) {
-        _dob = r.dateOfBirth;
-        filled.add('ngày sinh');
-      }
-      setState(() {
-        _ocrMessage = filled.isEmpty
-            ? 'Không đọc được chữ trên ảnh. Vui lòng nhập tay ở bước 2.'
-            : 'Đã tự điền ${filled.join(', ')}. Vui lòng kiểm tra lại.';
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _ocrMessage = 'Chưa đọc được CCCD (${tenantErrorText(e)}). Vui lòng nhập tay.');
+      if (r.fullName != null) _name.text = r.fullName!;
+      if (r.idNumber != null) _idCard.text = r.idNumber!;
+      if (r.dateOfBirth != null) _dob = r.dateOfBirth;
+      await _attach(path, (img) => _front = img);
+      if (mounted) _snack('Đã tự động điền thông tin từ thẻ CCCD (QR).', AppColors.success);
+    } catch (_) {
+      if (mounted) await _showQrFailed(null);
     } finally {
       if (mounted) setState(() => _ocrRunning = false);
     }
+  }
+
+  Future<void> _showQrFailed(String? cropPath) {
+    final crop = cropPath == null ? null : File(cropPath);
+    final hasCrop = crop != null && crop.existsSync();
+    return showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Không đọc được mã QR'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Không đọc được mã QR trên CCCD. Vui lòng:\n'
+                '• Chụp rõ nét góc trên bên phải thẻ\n'
+                '• Hoặc nhập thông tin thủ công',
+                style: TextStyle(fontSize: 14),
+              ),
+              if (hasCrop) ...[
+                const SizedBox(height: 16),
+                const Text('Vùng đã quét (để kiểm tra):',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                GestureDetector(
+                  onTap: () => showDialog<void>(
+                    context: ctx,
+                    builder: (_) => Dialog(child: InteractiveViewer(child: Image.file(crop))),
+                  ),
+                  child: Image.file(crop, height: 150, fit: BoxFit.contain),
+                ),
+                const SizedBox(height: 4),
+                Text('Kích thước: ${(crop.lengthSync() / 1024).toStringAsFixed(1)} KB',
+                    style: const TextStyle(fontSize: 11, color: Colors.grey)),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Đóng')),
+        ],
+      ),
+    );
   }
 
   Future<void> _pickDob() async {
@@ -176,6 +232,8 @@ class _TenantFormScreenState extends State<TenantFormScreen> {
       if (widget.isEditing) {
         final body = ResidentService.buildUpdateBody(
           original: widget.editing!,
+          fullName: _name.text,
+          idCardNumber: _idCard.text,
           phone: _phone.text,
           email: _email.text,
           notes: _notes.text,
@@ -298,8 +356,8 @@ class _TenantFormScreenState extends State<TenantFormScreen> {
   }
 
   List<Widget> _createSections() => [
-        _step(1, 'Chụp ảnh CCCD',
-            'Chụp mặt trước để app tự điền họ tên, số CCCD và ngày sinh.', _idCardPhotos()),
+        _step(1, 'Ảnh CCCD',
+            'Chụp hoặc tải ảnh mặt trước lên để app tự điền họ tên, số CCCD và ngày sinh.', _idCardPhotos()),
         _step(2, 'Thông tin cá nhân', 'Các ô có dấu * là bắt buộc.', _personalFields(editing: false)),
         _step(3, 'Ảnh đại diện', 'Không bắt buộc. Giúp nhận ra khách nhanh hơn.', _avatarPicker()),
         _step(4, 'Gắn vào phòng / hợp đồng',
@@ -310,7 +368,7 @@ class _TenantFormScreenState extends State<TenantFormScreen> {
       ];
 
   List<Widget> _editSections() => [
-        _step(1, 'Thông tin liên hệ', 'Có thể sửa số điện thoại, email và ghi chú.',
+        _step(1, 'Thông tin cá nhân', 'Các ô có dấu * là bắt buộc.',
             _personalFields(editing: true)),
         _step(2, 'Ảnh đại diện và ảnh CCCD', 'Chỉ chọn ảnh nếu muốn thay ảnh cũ.',
             Column(children: [
@@ -365,6 +423,21 @@ class _TenantFormScreenState extends State<TenantFormScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            onPressed: _ocrRunning ? null : _pickAndOcrCccd,
+            icon: const Icon(Icons.credit_card_rounded, size: 18),
+            label: const Text('Chụp CCCD để tự động điền', style: TextStyle(fontWeight: FontWeight.bold)),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(0, 48),
+              foregroundColor: AppColors.primary,
+              side: const BorderSide(color: AppColors.primary),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -393,22 +466,9 @@ class _TenantFormScreenState extends State<TenantFormScreen> {
             SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
             SizedBox(width: 10),
             Expanded(
-                child: Text('Đang đọc thông tin trên CCCD...',
+                child: Text('Đang quét mã QR trên CCCD...',
                     style: TextStyle(fontSize: 13, color: AppColors.textSecondaryLight))),
           ]),
-        ],
-        if (_ocrMessage != null && !_ocrRunning) ...[
-          const SizedBox(height: 12),
-          _infoNote(Icons.auto_fix_high_rounded, _ocrMessage!, tone: TenantTone.blue),
-        ],
-        if (!widget.isEditing && _front != null && !_ocrRunning) ...[
-          const SizedBox(height: 8),
-          TextButton.icon(
-            onPressed: () => _runOcr(_front!),
-            icon: const Icon(Icons.refresh_rounded),
-            label: const Text('Đọc lại thông tin từ ảnh mặt trước'),
-            style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-          ),
         ],
       ],
     );
@@ -428,9 +488,10 @@ class _TenantFormScreenState extends State<TenantFormScreen> {
         const SizedBox(height: 8),
         OutlinedButton.icon(
           onPressed: onPick,
-          icon: Icon(hasImage ? Icons.cameraswitch_outlined : Icons.photo_camera_outlined, size: 20),
-          label: Text(hasImage ? 'Chụp lại' : 'Chụp ảnh'),
+          icon: Icon(hasImage ? Icons.cameraswitch_outlined : Icons.add_a_photo_outlined, size: 20),
+          label: Text(hasImage ? 'Đổi ảnh' : 'Chụp/Tải ảnh'),
           style: OutlinedButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
             minimumSize: const Size.fromHeight(48),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           ),
@@ -468,29 +529,20 @@ class _TenantFormScreenState extends State<TenantFormScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (editing) ...[
-          _lockedField('Họ và tên', _name.text),
-          const SizedBox(height: 12),
-          _lockedField('Số CCCD', _idCard.text.isEmpty ? '—' : _idCard.text),
-          const SizedBox(height: 8),
-          _infoNote(Icons.info_outline_rounded,
-              'Họ tên và số CCCD là thông tin pháp lý, không sửa trực tiếp được. '
-              'Cần yêu cầu chỉnh sửa (kèm giấy tờ) để được duyệt.',
-              tone: TenantTone.amber),
-          const SizedBox(height: 16),
-        ] else ...[
-          _input(_name, 'Họ và tên *', Icons.person_outline,
-              hint: 'Nguyễn Văn A',
-              validator: ResidentValidators.fullName,
-              capitalization: TextCapitalization.words),
-          const SizedBox(height: 14),
-          _input(_idCard, 'Số CCCD *', Icons.badge_outlined,
-              hint: '12 chữ số',
-              validator: ResidentValidators.idCard,
-              keyboard: TextInputType.number,
-              formatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(12)]),
-          const SizedBox(height: 14),
-        ],
+        _input(_name, 'Họ và tên *', Icons.person_outline,
+            hint: 'Nguyễn Văn A',
+            validator: ResidentValidators.fullName,
+            capitalization: TextCapitalization.words),
+        const SizedBox(height: 14),
+        _input(_idCard, 'Số CCCD *', Icons.badge_outlined,
+            hint: '12 chữ số',
+            // Hồ sơ cũ có thể lưu số CMND 9 số: chỉ kiểm tra khi số bị đổi.
+            validator: (v) => editing && (v ?? '').trim() == (widget.editing!.idCardNumber ?? '')
+                ? null
+                : ResidentValidators.idCard(v),
+            keyboard: TextInputType.number,
+            formatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(12)]),
+        const SizedBox(height: 14),
         _input(_phone, 'Số điện thoại *', Icons.phone_outlined,
             hint: '0901234567',
             validator: ResidentValidators.phone,
@@ -600,35 +652,6 @@ class _TenantFormScreenState extends State<TenantFormScreen> {
               ? 'Chưa có hợp đồng nào đang mở. Nếu khách thuê phòng mới, hãy lưu hồ sơ rồi lập hợp đồng ở mục Hợp đồng.'
               : 'Nếu khách thuê phòng mới (chưa có hợp đồng), hãy để "Chưa gắn phòng" rồi lập hợp đồng ở mục Hợp đồng.',
           style: const TextStyle(fontSize: 13, color: AppColors.textSecondaryLight, height: 1.4),
-        ),
-      ],
-    );
-  }
-
-  Widget _lockedField(String label, String value) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _label(label),
-        const SizedBox(height: 6),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-          decoration: BoxDecoration(
-            color: const Color(0xFFF1F5F9),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: AppColors.borderLight),
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(value,
-                    style: const TextStyle(
-                        fontSize: 15, fontWeight: FontWeight.w600, color: Color(0xFF334155))),
-              ),
-              const Icon(Icons.lock_outline_rounded, size: 18, color: AppColors.textSecondaryLight),
-            ],
-          ),
         ),
       ],
     );

@@ -114,7 +114,9 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
     sb
       ..writeln('Tổng cộng: ${formatVnd(inv.totalAmount)}')
       ..writeln('Đã thanh toán: ${formatVnd(inv.paidAmount)}')
-      ..writeln('Còn lại: ${formatVnd(inv.remainingAmount)}');
+      ..writeln(inv.refundAmount > 0
+          ? 'Hoàn lại khách: ${formatVnd(inv.refundAmount)}'
+          : 'Còn lại: ${formatVnd(inv.remainingAmount)}');
     Clipboard.setData(ClipboardData(text: sb.toString()));
     showInvoiceSnack(context, 'Đã sao chép tóm tắt hóa đơn.');
   }
@@ -240,14 +242,14 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
                     _sumRow('Tổng cộng hóa đơn', formatVnd(inv.totalAmount), bold: true),
                     if (inv.balanceDeduction > 0) ...[
                       const SizedBox(height: 8),
-                      _sumRow('Khấu trừ từ số dư', '-${formatVnd(inv.balanceDeduction)}', color: InvoiceTones.paidText),
+                      _sumRow(inv.deductionLabel, '-${formatVnd(inv.balanceDeduction)}', color: InvoiceTones.paidText),
                     ],
                     const SizedBox(height: 8),
                     _sumRow('Đã thanh toán', formatVnd(inv.paidAmount), color: InvoiceTones.paidText),
                     const SizedBox(height: 8),
                     _sumRow(
-                      'Còn phải đóng',
-                      formatVnd(inv.remainingAmount),
+                      inv.refundAmount > 0 ? 'Số tiền hoàn lại khách' : 'Còn phải đóng',
+                      formatVnd(inv.refundAmount > 0 ? inv.refundAmount : inv.remainingAmount),
                       bold: true,
                       color: inv.remainingAmount > 0 && !inv.isVoid ? InvoiceTones.dangerText : InvoiceTones.paidText,
                     ),
@@ -405,6 +407,8 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
               InvoiceStatusBadge(inv.status),
             ],
           ),
+          const SizedBox(height: 6),
+          InvoiceTypeTag(inv),
           const SizedBox(height: 12),
           Row(
             children: [

@@ -10,6 +10,7 @@ import '../../../core/services/motel_service.dart';
 import '../../../core/services/service_service.dart';
 import '../../widgets/outbox_list.dart';
 import '../tenant/meter/meter_history_view.dart';
+import '../tenant/meter/meter_room_sheet.dart';
 import '../tenant/meter/meter_submit_screen.dart';
 import '../tenant/meter/meter_widgets.dart';
 import 'meter/meter_review_card.dart';
@@ -298,6 +299,28 @@ class _ManagerUtilityReadingScreenState extends State<ManagerUtilityReadingScree
     await _refreshReadings();
   }
 
+  /// Ghi mọi dịch vụ của phòng trong một lần.
+  Future<void> _recordRoom(List<MeterReviewEntry> room) async {
+    final saved = await showMeterRoomSheet(
+      context,
+      roomId: room.first.roomId,
+      roomLabel: room.first.roomLabel,
+      monthKey: _monthKey,
+      isManager: true,
+      items: [
+        for (final e in room)
+          MeterRoomItem(
+            serviceId: e.serviceId,
+            serviceName: e.serviceName,
+            unit: e.unit,
+            oldReading: e.knownOldReading ?? e.reading?.oldReading,
+            reading: e.reading,
+          ),
+      ],
+    );
+    if (saved && mounted) await _refreshReadings();
+  }
+
   /// Duyệt hàng loạt các bản chờ duyệt, bỏ qua bản có cảnh báo tiêu thụ cao (BR70.7).
   Future<void> _bulkApprove(List<MeterReviewEntry> eligible, int flagged) async {
     final ok = await showDialog<bool>(
@@ -459,6 +482,14 @@ class _ManagerUtilityReadingScreenState extends State<ManagerUtilityReadingScree
     final eligible = pending.where((e) => !e.isHighConsumption).toList();
     final flagged = pending.length - eligible.length;
 
+    final missing = counts['MISSING'] ?? 0;
+
+    // Gom theo phòng, giữ thứ tự số phòng.
+    final byRoom = <int, List<MeterReviewEntry>>{};
+    for (final e in visible) {
+      byRoom.putIfAbsent(e.roomId, () => []).add(e);
+    }
+
     return RefreshIndicator(
       onRefresh: _fetch,
       child: ListView(
@@ -495,6 +526,20 @@ class _ManagerUtilityReadingScreenState extends State<ManagerUtilityReadingScree
             ),
           ),
           const SizedBox(height: 12),
+          if (missing > 0 && _filter != 'MISSING' && _filter != 'ALL') ...[
+            OutlinedButton.icon(
+              onPressed: () => setState(() => _filter = 'MISSING'),
+              icon: const Icon(Icons.speed_rounded, size: 18),
+              label: Text('Còn $missing mục chưa ghi. Ghi chỉ số'),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(double.infinity, 48),
+                foregroundColor: AppColors.primary,
+                side: const BorderSide(color: AppColors.primary),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
           if (pending.isNotEmpty && (_filter == MeterStatus.pending || _filter == 'ALL')) ...[
             SizedBox(
               width: double.infinity,
@@ -532,14 +577,44 @@ class _ManagerUtilityReadingScreenState extends State<ManagerUtilityReadingScree
               message: MeterRules.monthLabel(_monthKey),
             )
           else
-            ...visible.map((e) => MeterReviewCard(
+            for (final roomEntries in byRoom.values) ...[
+              _roomHeader(entries.where((e) => e.roomId == roomEntries.first.roomId).toList()),
+              for (final e in roomEntries)
+                MeterReviewCard(
                   key: ValueKey('${e.roomId}-${e.serviceId}'),
                   entry: e,
                   busy: _bulkBusy || (e.reading != null && _busyIds.contains(e.reading!.id)),
                   onApprove: () => _approve(e),
                   onReject: () => _reject(e),
                   onRecord: () => _record(e),
-                )),
+                ),
+            ],
+        ],
+      ),
+    );
+  }
+
+  Widget _roomHeader(List<MeterReviewEntry> room) {
+    final canRecord = room.any((e) => !(e.reading?.isApproved ?? false));
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text('Phòng ${room.first.roomLabel}',
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: MeterTone.heading)),
+          ),
+          if (canRecord)
+            FilledButton.icon(
+              onPressed: _bulkBusy ? null : () => _recordRoom(room),
+              icon: const Icon(Icons.speed_rounded, size: 18),
+              label: const Text('Ghi cả phòng'),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(0, 48),
+                backgroundColor: AppColors.primary,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              ),
+            ),
         ],
       ),
     );

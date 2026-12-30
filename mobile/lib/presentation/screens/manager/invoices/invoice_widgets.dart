@@ -70,6 +70,22 @@ class InvoiceStatusBadge extends StatelessWidget {
   }
 }
 
+/// Nhãn loại hóa đơn: hàng tháng hay tất toán trả phòng.
+class InvoiceTypeTag extends StatelessWidget {
+  final InvoiceResult invoice;
+  const InvoiceTypeTag(this.invoice, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final color = invoice.isSettlement ? const Color(0xFF6D28D9) : InvoiceTones.muted;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(color: color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(6)),
+      child: Text(invoice.typeLabel, style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w600)),
+    );
+  }
+}
+
 /// Bộ ba số tiền: Tổng / Đã trả / Còn lại.
 class InvoiceAmountTriple extends StatelessWidget {
   final double total;

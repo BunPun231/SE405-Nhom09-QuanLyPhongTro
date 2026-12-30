@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../../core/constants/app_colors.dart';
+import '../../../core/services/invoice_service.dart';
 import '../../../core/services/resident_service.dart';
 import 'tenants/tenant_detail_screen.dart';
 import 'tenants/tenant_form_screen.dart';
@@ -11,7 +12,7 @@ import 'tenants/tenant_ui.dart';
 import '../../widgets/online_only.dart';
 
 /// Module VI – Quản lý Khách thuê (UC49–UC55), phía Quản lý.
-/// UC50: danh sách khách có tìm theo tên/SĐT, lọc trạng thái và tải thêm theo trang.
+/// UC50: danh sách khách có tìm theo tên/SĐT/CCCD/email, lọc trạng thái và tải thêm theo trang.
 class ManagerTenantsScreen extends StatefulWidget {
   const ManagerTenantsScreen({super.key});
 
@@ -42,6 +43,9 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
   String _status = ResidentService.filterAll;
 
   final List<ResidentSummary> _items = [];
+
+  /// userId → số dư tài khoản (tự trừ vào hóa đơn kế tiếp).
+  final Map<String, double> _balances = {};
   int _page = 0;
   int _total = 0;
   bool _hasMore = false;
@@ -81,6 +85,7 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
         _total = res.totalElements;
         _hasMore = res.hasMore;
       });
+      _loadBalances(res.content);
     } catch (e) {
       if (!mounted || req != _requestId) return;
       setState(() => _error = tenantErrorText(e));
@@ -102,6 +107,7 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
         _total = res.totalElements;
         _hasMore = res.hasMore;
       });
+      _loadBalances(res.content);
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -110,6 +116,16 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
       ));
     } finally {
       if (mounted) setState(() => _loadingMore = false);
+    }
+  }
+
+  /// Số dư là phần phụ: không tải được thì thẻ khách chỉ thiếu dòng này.
+  Future<void> _loadBalances(List<ResidentSummary> residents) async {
+    try {
+      final balances = await InvoiceService.getResidentBalances(residents.map((r) => r.userId).toList());
+      if (mounted) setState(() => _balances.addAll(balances));
+    } catch (e) {
+      debugPrint('Không tải được số dư khách: $e');
     }
   }
 
@@ -171,7 +187,7 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
                         textInputAction: TextInputAction.search,
                         style: const TextStyle(fontSize: 15),
                         decoration: InputDecoration(
-                          hintText: 'Tìm theo tên hoặc số điện thoại',
+                          hintText: 'Tìm theo tên, SĐT, CCCD, email',
                           hintStyle: const TextStyle(fontSize: 14, color: AppColors.textSecondaryLight),
                           prefixIcon: const Icon(Icons.search_rounded),
                           suffixIcon: _search.text.isEmpty
@@ -407,6 +423,12 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
                     tone: t.hasDebt ? TenantTone.red : TenantTone.green,
                     icon: t.hasDebt ? Icons.warning_amber_rounded : Icons.check_circle_outline_rounded,
                   ),
+                  if (_balances[t.userId] != null)
+                    TenantBadge(
+                      label: 'Số dư ${TenantFormat.money(_balances[t.userId]!)}',
+                      tone: _balances[t.userId]! > 0 ? TenantTone.green : TenantTone.slate,
+                      icon: Icons.account_balance_wallet_outlined,
+                    ),
                   if (!t.accountActive)
                     TenantBadge(
                       label: TenantLabels.account(t.accountStatus),

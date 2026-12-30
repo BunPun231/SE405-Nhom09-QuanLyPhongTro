@@ -18,6 +18,10 @@ public final class ResidentQueryServiceTestAccess {
         return ResidentQueryService.normalizeFilter(status);
     }
 
+    public static String digits(String q) {
+        return ResidentQueryService.digitsOf(q);
+    }
+
     public static long stay(LocalDate in, LocalDate out) {
         return ResidentQueryService.stayDays(in, out);
     }

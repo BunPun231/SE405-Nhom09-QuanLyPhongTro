@@ -57,3 +57,4 @@ docker/prometheus-binary
 frontend/pnpm-lock.yaml
 frontend/pnpm-workspace.yaml
 **/firebase-service-account.json
+mobile/.flutter-plugins-dependencies

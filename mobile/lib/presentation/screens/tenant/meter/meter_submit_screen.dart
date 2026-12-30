@@ -2,13 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../../core/constants/app_colors.dart';
-import '../../../../core/network/api_exception.dart';
 import '../../../../core/offline/offline_writes.dart';
 import '../../../../core/services/meter_reading_service.dart';
 import '../../../../core/utils/media_helper.dart';
+import '../../../widgets/meter_ocr_preview_dialog.dart';
+import '../../../widgets/ocr_image_picker.dart';
 import 'meter_widgets.dart';
-
-enum _OcrState { idle, running, done, failed, timeout }
 
 /// UC70 + UC71: form khai báo chỉ số một dịch vụ (điện hoặc nước) kèm ảnh đồng hồ.
 /// Dùng chung cho Khách thuê (gửi → PENDING) và Quản lý tự chốt số (luồng 4a/4b).
@@ -54,17 +53,8 @@ class _MeterSubmitScreenState extends State<MeterSubmitScreen> {
   bool _loadingOld = true;
 
   PickedImage? _image;
+  bool _preparing = false;
   bool _imageTooSmall = false;
-
-  _OcrState _ocrState = _OcrState.idle;
-  OcrSuggestion? _ocr;
-  String? _ocrMessage;
-  int _ocrRun = 0;
-
-  /// Ô "Chỉ số mới" đang giữ đúng số OCR gợi ý và người dùng chưa xác nhận.
-  bool _valueFromOcr = false;
-  bool _ocrConfirmed = false;
-  bool _settingText = false;
 
   bool _submitting = false;
   bool _touched = false;
@@ -92,14 +82,7 @@ class _MeterSubmitScreenState extends State<MeterSubmitScreen> {
 
   String _plain(double v) => v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toString();
 
-  void _onNewChanged() {
-    if (_settingText) return;
-    setState(() {
-      _touched = true;
-      // Người dùng tự sửa số → coi như đã tự chịu trách nhiệm (BR71.6).
-      if (_valueFromOcr) _valueFromOcr = false;
-    });
-  }
+  void _onNewChanged() => setState(() => _touched = true);
 
   Future<void> _loadOldReading() async {
     try {
@@ -114,92 +97,43 @@ class _MeterSubmitScreenState extends State<MeterSubmitScreen> {
 
   // ── Ảnh & OCR ─────────────────────────────────────────────────────────────
 
-  Future<void> _pickImage() async {
-    final picked = await MediaHelper.pickImage(context);
-    if (picked == null || !mounted) return;
-    var tooSmall = false;
-    try {
-      final img = await decodeImageFromList(Uint8List.fromList(picked.bytes));
-      tooSmall = !MeterRules.isImageResolutionOk(img.width, img.height);
-      img.dispose();
-    } catch (_) {}
-    if (!mounted) return;
-    setState(() {
-      _image = picked;
-      _imageTooSmall = tooSmall;
-    });
-    _runOcr();
-  }
+  /// UC71, luồng của nhánh AI_OCR: chụp/chọn ảnh → OCR trên máy (không cần mạng) → người dùng
+  /// xác nhận trong bảng quét → điền chỉ số. Ảnh minh chứng là ảnh gốc toàn cảnh, đã nén để gửi.
+  Future<void> _captureAndOcr() async {
+    final path = await pickImagePath(context);
+    if (path == null || !mounted) return;
+    final result = await showMeterOcrPreviewDialog(
+      context: context,
+      originalPath: path,
+      oldReading: _oldReading,
+    );
+    if (result == null || !mounted) return;
+    if (result.reading != null) _newCtrl.text = _plain(result.reading!);
 
-  Future<void> _runOcr() async {
-    final image = _image;
-    if (image == null) return;
-    final run = ++_ocrRun;
-    setState(() {
-      _ocrState = _OcrState.running;
-      _ocr = null;
-      _ocrMessage = null;
-    });
+    setState(() => _preparing = true);
     try {
-      final s = await MeterReadingApi.recognize(
-        roomId: widget.roomId,
-        serviceId: widget.serviceId,
-        billingMonth: _billingMonth,
-        base64Image: image.base64,
-        mimeType: MeterRules.mimeTypeFor(image.name),
-      );
-      if (!mounted || run != _ocrRun) return;
-      _settingText = true;
-      _newCtrl.text = _plain(s.value);
-      _settingText = false;
+      final picked = await MediaHelper.compressForUpload(result.originalPath);
+      var tooSmall = false;
+      try {
+        final img = await decodeImageFromList(Uint8List.fromList(picked.bytes));
+        tooSmall = !MeterRules.isImageResolutionOk(img.width, img.height);
+        img.dispose();
+      } catch (_) {}
+      if (!mounted) return;
       setState(() {
-        _ocr = s;
-        _ocrState = _OcrState.done;
-        _valueFromOcr = true;
-        _ocrConfirmed = false;
-        _touched = true;
-        if (s.oldReading != null) _oldReading = s.oldReading;
+        _image = picked;
+        _imageTooSmall = tooSmall;
       });
-    } on OcrTimeoutException catch (e) {
-      if (!mounted || run != _ocrRun) return;
-      setState(() {
-        _ocrState = _OcrState.timeout;
-        _ocrMessage = e.toString();
-      });
-      _newFocus.requestFocus();
-    } on ApiException catch (e) {
-      // Giữ câu của máy chủ: dịch vụ đọc ảnh gián đoạn thì không bảo người dùng chụp lại.
-      if (!mounted || run != _ocrRun) return;
-      setState(() {
-        _ocrState = _OcrState.failed;
-        _ocrMessage = e.message;
-      });
+      _snack('Đã chụp ảnh đồng hồ ${widget.serviceName}', AppColors.success);
     } catch (_) {
-      if (!mounted || run != _ocrRun) return;
-      setState(() {
-        _ocrState = _OcrState.failed;
-        _ocrMessage = 'Không thể đọc số từ ảnh, vui lòng chụp lại hoặc nhập thủ công.';
-      });
+      if (mounted) _snack('Không mở được ảnh. Vui lòng chụp lại.', MeterTone.dangerText);
+    } finally {
+      if (mounted) setState(() => _preparing = false);
     }
   }
 
-  /// Người dùng hủy chờ OCR để nhập tay ngay.
-  void _cancelOcr() {
-    _ocrRun++;
-    setState(() {
-      _ocrState = _OcrState.idle;
-      _ocrMessage = null;
-    });
-    _newFocus.requestFocus();
-  }
-
-  void _confirmOcr() => setState(() => _ocrConfirmed = true);
-
-  void _editOcr() {
-    setState(() => _valueFromOcr = false);
-    _newFocus.requestFocus();
-    _newCtrl.selection = TextSelection(baseOffset: 0, extentOffset: _newCtrl.text.length);
-  }
+  void _snack(String text, Color color) => ScaffoldMessenger.of(context)
+      .showSnackBar(SnackBar(content: Text(text), backgroundColor: color));
 
   // ── Gửi ───────────────────────────────────────────────────────────────────
 
@@ -207,14 +141,11 @@ class _MeterSubmitScreenState extends State<MeterSubmitScreen> {
 
   String? get _validation => MeterRules.validateNewReading(_oldReading, _newCtrl.text);
 
-  bool get _awaitingOcrConfirm => _valueFromOcr && !_ocrConfirmed;
-
   bool get _canSubmit =>
       !_submitting &&
-      _ocrState != _OcrState.running &&
+      !_preparing &&
       _hasEvidence &&
-      _validation == null &&
-      !_awaitingOcrConfirm;
+      _validation == null;
 
   Future<void> _submit() async {
     setState(() => _touched = true);
@@ -315,7 +246,6 @@ class _MeterSubmitScreenState extends State<MeterSubmitScreen> {
           ],
           _buildPhotoCard(),
           const SizedBox(height: 12),
-          _buildOcrFeedback(),
           _buildReadingCard(),
           const SizedBox(height: 20),
           _buildSubmitButton(),
@@ -361,39 +291,12 @@ class _MeterSubmitScreenState extends State<MeterSubmitScreen> {
           ),
           const SizedBox(height: 12),
           if (_image != null)
-            Stack(
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(12),
-                  child: AspectRatio(
-                    aspectRatio: 4 / 3,
-                    child: Image.memory(Uint8List.fromList(_image!.bytes), fit: BoxFit.cover),
-                  ),
-                ),
-                if (_ocrState == _OcrState.running)
-                  Positioned.fill(
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(12),
-                      child: Container(
-                        color: Colors.black.withValues(alpha: 0.45),
-                        alignment: Alignment.center,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const SizedBox(
-                                width: 28,
-                                height: 28,
-                                child: CircularProgressIndicator(color: Colors.white, strokeWidth: 3)),
-                            const SizedBox(height: 10),
-                            const Text('Đang nhận diện chỉ số…',
-                                style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700)),
-                            Text('Tối đa ${MeterRules.ocrTimeout.inSeconds} giây', style: const TextStyle(color: Colors.white, fontSize: 12)),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
+            ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: AspectRatio(
+                aspectRatio: 4 / 3,
+                child: Image.memory(Uint8List.fromList(_image!.bytes), fit: BoxFit.cover),
+              ),
             )
           else if (existingUrl != null)
             Row(
@@ -426,36 +329,26 @@ class _MeterSubmitScreenState extends State<MeterSubmitScreen> {
               ),
             ),
           const SizedBox(height: 12),
-          if (_ocrState == _OcrState.running)
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                onPressed: _cancelOcr,
-                icon: const Icon(Icons.keyboard_rounded, size: 18),
-                label: const Text('Bỏ qua, nhập tay'),
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(0, 48),
-                  foregroundColor: AppColors.textPrimaryLight,
-                  side: const BorderSide(color: AppColors.borderLight),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                ),
-              ),
-            )
-          else
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                onPressed: _submitting ? null : _pickImage,
-                icon: const Icon(Icons.document_scanner_outlined, size: 18),
-                label: Text(_image == null ? 'Chụp/Tải ảnh & Nhận diện' : 'Chụp lại ảnh'),
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size(0, 48),
-                  backgroundColor: AppColors.primary,
-                  textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                ),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed: _submitting || _preparing ? null : _captureAndOcr,
+              icon: _preparing
+                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.document_scanner_outlined, size: 18),
+              label: Text(_preparing
+                  ? 'Đang xử lý ảnh…'
+                  : _image == null
+                      ? 'Chụp/Tải ảnh & Nhận diện'
+                      : 'Chụp/Tải ảnh khác'),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(0, 48),
+                backgroundColor: AppColors.primary,
+                textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
               ),
             ),
+          ),
           if (_imageTooSmall) ...[
             const SizedBox(height: 12),
             MeterNotice.warning(
@@ -470,122 +363,11 @@ class _MeterSubmitScreenState extends State<MeterSubmitScreen> {
     );
   }
 
-  Widget _buildOcrFeedback() {
-    Widget? child;
-    switch (_ocrState) {
-      case _OcrState.failed:
-        child = MeterNotice.warning(
-          _ocrMessage ?? '',
-          trailing: TextButton(onPressed: _runOcr, child: const Text('Thử lại')),
-        );
-        break;
-      case _OcrState.timeout:
-        child = MeterNotice.warning(
-          _ocrMessage ?? '',
-          trailing: TextButton(onPressed: _runOcr, child: const Text('Thử lại')),
-        );
-        break;
-      case _OcrState.done:
-        final s = _ocr!;
-        child = _buildOcrResult(s);
-        break;
-      default:
-        child = null;
-    }
-    if (child == null) return const SizedBox.shrink();
-    return Padding(padding: const EdgeInsets.only(bottom: 12), child: child);
-  }
-
-  Widget _buildOcrResult(OcrSuggestion s) {
-    final low = s.isLowConfidence;
-    final review = s.needsReview;
-    final ink = low ? MeterTone.dangerText : (review ? MeterTone.warningText : MeterTone.successText);
-    final fill = low ? AppColors.danger : (review ? AppColors.warning : AppColors.success);
-    final confirmed = _ocrConfirmed || !_valueFromOcr;
-    final message = low
-        ? 'Kết quả có thể không chính xác, vui lòng kiểm tra kỹ.'
-        : review
-            ? 'Độ tin cậy dưới 90%. Hãy đối chiếu với ảnh trước khi xác nhận.'
-            : 'Nhận diện AI thành công. Vui lòng xác nhận lại chỉ số.';
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: fill.withValues(alpha: 0.10),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.auto_awesome_rounded, size: 18, color: ink),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text('AI đọc được: ${MeterRules.formatReading(s.value)}',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: ink)),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8)),
-                child: Text('Tin cậy ${s.confidence.toStringAsFixed(0)}%',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: ink)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(message, style: TextStyle(fontSize: 13, color: ink, fontWeight: FontWeight.w600)),
-          const SizedBox(height: 10),
-          if (confirmed)
-            Row(
-              children: [
-                const Icon(Icons.check_circle_rounded, size: 18, color: MeterTone.successText),
-                const SizedBox(width: 6),
-                Text(_valueFromOcr ? 'Bạn đã xác nhận số này' : 'Bạn đã sửa lại số',
-                    style: const TextStyle(fontSize: 13, color: MeterTone.successText, fontWeight: FontWeight.w700)),
-              ],
-            )
-          else
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: _editOcr,
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(0, 48),
-                      foregroundColor: AppColors.textPrimaryLight,
-                      backgroundColor: Colors.white,
-                      side: const BorderSide(color: AppColors.borderLight),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                    ),
-                    child: const Text('Sửa lại'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: FilledButton(
-                    onPressed: _confirmOcr,
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size(0, 48),
-                      backgroundColor: AppColors.primary,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                    ),
-                    child: const Text('Xác nhận', style: TextStyle(fontWeight: FontWeight.w700)),
-                  ),
-                ),
-              ],
-            ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildReadingCard() {
     final newVal = MeterRules.parseInput(_newCtrl.text);
     final consumption =
         (newVal != null && _oldReading != null) ? MeterRules.consumption(_oldReading!, newVal) : null;
     final error = _touched ? _validation : null;
-    final ocrLow = _valueFromOcr && _ocr != null && _ocr!.needsReview;
-    final highlight = ocrLow ? (_ocr!.isLowConfidence ? AppColors.danger : AppColors.warning) : null;
     final unit = (widget.unit == null || widget.unit!.isEmpty) ? '' : ' ${widget.unit}';
 
     return _card(
@@ -636,15 +418,15 @@ class _MeterSubmitScreenState extends State<MeterSubmitScreen> {
                     labelText: 'Chỉ số mới',
                     labelStyle: const TextStyle(fontSize: 13),
                     filled: true,
-                    fillColor: highlight != null ? highlight.withValues(alpha: 0.08) : Colors.white,
+                    fillColor: Colors.white,
                     contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
                     enabledBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(14),
-                      borderSide: BorderSide(color: highlight ?? AppColors.borderLight, width: highlight != null ? 1.5 : 1),
+                      borderSide: const BorderSide(color: AppColors.borderLight),
                     ),
                     focusedBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(14),
-                      borderSide: BorderSide(color: highlight ?? AppColors.primary, width: 1.5),
+                      borderSide: const BorderSide(color: AppColors.primary, width: 1.5),
                     ),
                     errorBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(14),
@@ -682,10 +464,8 @@ class _MeterSubmitScreenState extends State<MeterSubmitScreen> {
 
   Widget _buildSubmitButton() {
     String? hint;
-    if (_ocrState == _OcrState.running) {
-      hint = 'Đang nhận diện, vui lòng chờ hoặc bấm "Bỏ qua, nhập tay".';
-    } else if (_awaitingOcrConfirm) {
-      hint = 'Bấm "Xác nhận" hoặc sửa lại số AI đọc được trước khi gửi.';
+    if (_preparing) {
+      hint = 'Đang xử lý ảnh, vui lòng chờ.';
     } else if (!_hasEvidence) {
       hint = 'Cần chụp ảnh đồng hồ trước khi gửi.';
     }

@@ -603,6 +603,7 @@ class ContractService {
     int billingCycleDay = 31,
     int paymentCycleMonths = 1,
     List<String> extraResidentIds = const [],
+    Map<int, int> serviceQuantities = const {},
   }) {
     return {
       'roomId': roomId,
@@ -621,6 +622,9 @@ class ContractService {
       'billingCycleDay': billingCycleDay,
       'paymentCycleMonths': paymentCycleMonths,
       if (extraResidentIds.isNotEmpty) 'residentUserIds': extraResidentIds,
+      'serviceItems': [
+        for (final e in serviceQuantities.entries) {'serviceId': e.key, 'quantity': e.value},
+      ],
     };
   }
 

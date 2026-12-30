@@ -181,10 +181,12 @@ class InvoiceResult {
   }) : _remainingAmount = remainingAmount;
 
   /// Số tiền còn phải đóng = Tổng − Đã trả − Khấu trừ số dư (BR74.7, BR75.5), không âm.
-  double get remainingAmount {
-    final r = _remainingAmount ?? (totalAmount - paidAmount - balanceDeduction);
-    return r < 0 ? 0 : r;
-  }
+  double get remainingAmount => _balanceDue < 0 ? 0 : _balanceDue;
+
+  /// Tiền phải hoàn lại khách khi phần đã trả và cọc lớn hơn tổng hóa đơn (tất toán trả phòng).
+  double get refundAmount => !isVoid && _balanceDue < 0 ? -_balanceDue : 0;
+
+  double get _balanceDue => _remainingAmount ?? (totalAmount - paidAmount - balanceDeduction);
 
   bool get isUnpaid => status == 'PENDING' || status == 'PARTIAL';
   bool get isVoid => status == 'VOID' || status == 'CANCELLED';
@@ -213,6 +215,8 @@ class InvoiceResult {
   }
 
   bool get isSettlement => invoiceType == 'SETTLEMENT';
+
+  String get typeLabel => isSettlement ? 'Tất toán' : 'Hàng tháng';
 
   double get debt => isUnpaid && remainingAmount > 0 ? remainingAmount : 0;
 

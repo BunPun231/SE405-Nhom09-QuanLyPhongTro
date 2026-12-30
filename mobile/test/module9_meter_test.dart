@@ -80,23 +80,11 @@ void main() {
   });
 
   group('OCR', () {
-    test('suggestion parses and normalises confidence', () {
-      final s = OcrSuggestion.fromJson({'newReading': 1234, 'ocrConfidence': 95.0, 'oldReading': 1200});
-      expect(s.value, 1234);
-      expect(s.confidence, 95);
-      expect(s.oldReading, 1200);
-      expect(s.needsReview, isFalse);
-      expect(s.isLowConfidence, isFalse);
-    });
-
     test('confidence thresholds: <90 needs review, <70 is low', () {
       expect(MeterRules.needsReview(89.9), isTrue);
       expect(MeterRules.needsReview(90), isFalse);
       expect(MeterRules.isLowConfidence(69), isTrue);
       expect(MeterRules.isLowConfidence(70), isFalse);
-      final s = OcrSuggestion.fromJson({'newReading': 10, 'ocrConfidence': 0.85});
-      expect(s.confidence, closeTo(85, 0.001));
-      expect(s.needsReview, isTrue);
     });
 
     test('normalizeConfidence handles 0-1, 0-100, null and overflow', () {
@@ -106,11 +94,6 @@ void main() {
       expect(MeterRules.normalizeConfidence(85), 85);
       expect(MeterRules.normalizeConfidence(150), 100);
       expect(MeterRules.normalizeConfidence(-3), 0);
-    });
-
-    test('timeout is 5 seconds', () {
-      expect(MeterRules.ocrTimeout, const Duration(seconds: 30));
-      expect(OcrTimeoutException().toString(), contains('nhập'));
     });
 
     test('sanitizeReading strips units and noise', () {

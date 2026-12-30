@@ -123,15 +123,6 @@ void main() {
       expect(o.maintenanceRequests.single.createdAt, isNotNull);
       expect(o.activities.single.field, 'phone');
     });
-
-    test('IdCardOcrResult chuẩn hóa số CCCD và ngày sinh', () {
-      final r = IdCardOcrResult.fromJson(
-          {'idNumber': '079 090 000 001', 'fullName': ' Phạm D ', 'dateOfBirth': '20/05/1990'});
-      expect(r.idCardNumber, '079090000001');
-      expect(r.fullName, 'Phạm D');
-      expect(r.dateOfBirth, DateTime(1990, 5, 20));
-      expect(IdCardOcrResult.fromJson({'idNumber': '', 'fullName': ''}).isEmpty, isTrue);
-    });
   });
 
   group('Module VI – body gửi API', () {
@@ -155,7 +146,7 @@ void main() {
       expect(body['contractId'], 9);
     });
 
-    test('buildUpdateBody chỉ gửi trường đổi và không bao giờ gửi họ tên/CCCD (UC53)', () {
+    test('buildUpdateBody chỉ gửi trường đổi và chỉ gửi họ tên/CCCD khi quản lý sửa', () {
       final original = ResidentResult(
         userId: 'u-1',
         fullName: 'A',
@@ -174,6 +165,15 @@ void main() {
       expect(changed, {'phone': '0912345678', 'email': '', 'notes': 'mới'});
       expect(changed.containsKey('fullName'), isFalse);
       expect(changed.containsKey('idCardNumber'), isFalse);
+
+      final renamed = ResidentService.buildUpdateBody(
+          original: original,
+          fullName: ' B ',
+          idCardNumber: '079090000002',
+          phone: '0901234567',
+          email: 'a@x.vn',
+          notes: 'cũ');
+      expect(renamed, {'fullName': 'B', 'idCardNumber': '079090000002'});
     });
   });
 

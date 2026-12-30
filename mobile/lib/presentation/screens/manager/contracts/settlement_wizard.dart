@@ -315,7 +315,7 @@ class _SettlementWizardState extends State<SettlementWizard> {
                   },
                   style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
                   icon: const Icon(Icons.photo_camera_outlined),
-                  label: Text(d.photo == null ? 'Chụp ảnh bằng chứng *' : 'Chụp lại ảnh'),
+                  label: Text(d.photo == null ? 'Chụp/Tải ảnh bằng chứng *' : 'Đổi ảnh'),
                 ),
               ),
             ],

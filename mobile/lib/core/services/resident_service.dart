@@ -497,47 +497,6 @@ class LinkableContract {
   }
 }
 
-/// Kết quả OCR CCCD dùng để điền sẵn form.
-class IdCardOcrResult {
-  final String fullName;
-  final String idCardNumber;
-  final DateTime? dateOfBirth;
-  final String? address;
-
-  const IdCardOcrResult({
-    required this.fullName,
-    required this.idCardNumber,
-    this.dateOfBirth,
-    this.address,
-  });
-
-  bool get isEmpty => fullName.isEmpty && idCardNumber.isEmpty && dateOfBirth == null;
-
-  factory IdCardOcrResult.fromJson(Map<String, dynamic> map) {
-    final rawId = (map['idNumber'] ?? map['idCardNumber'] ?? '').toString();
-    return IdCardOcrResult(
-      fullName: (map['fullName'] ?? '').toString().trim(),
-      idCardNumber: rawId.replaceAll(RegExp(r'[^0-9]'), ''),
-      dateOfBirth: _parseOcrDate(map['dateOfBirth']),
-      address: _str(map['address']),
-    );
-  }
-
-  static DateTime? _parseOcrDate(dynamic v) {
-    if (v == null) return null;
-    final s = v.toString().trim();
-    if (s.isEmpty) return null;
-    final iso = DateTime.tryParse(s);
-    if (iso != null) return iso;
-    final m = RegExp(r'^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})$').firstMatch(s);
-    if (m != null) {
-      return DateTime(int.parse(m.group(3)!), int.parse(m.group(2)!),
-          int.parse(m.group(1)!));
-    }
-    return null;
-  }
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Kiểm tra dữ liệu form (BR49.2, BR49.3, BR53.3)
 // ─────────────────────────────────────────────────────────────────────────────
@@ -738,11 +697,17 @@ class ResidentService {
     required String phone,
     required String email,
     required String notes,
+    String? fullName,
+    String? idCardNumber,
     DateTime? dateOfBirth,
     String? gender,
     String? avatarUrl,
   }) {
     final body = <String, dynamic>{};
+    final name = fullName?.trim() ?? '';
+    if (name.isNotEmpty && name != original.fullName) body['fullName'] = name;
+    final idCard = idCardNumber?.trim() ?? '';
+    if (idCard.isNotEmpty && idCard != original.idCardNumber) body['idCardNumber'] = idCard;
     final p = phone.replaceAll(RegExp(r'\s'), '');
     if (p != original.phone) body['phone'] = p;
     if (email.trim() != (original.email ?? '')) body['email'] = email.trim();
@@ -760,26 +725,5 @@ class ResidentService {
   /// UC54: Deactivate resident — POST /api/residents/{id}/deactivate
   static Future<void> deactivate(String residentId) async {
     await ApiClient.post('/api/residents/$residentId/deactivate');
-  }
-
-  /// OCR CCCD — POST /api/residents/ocr/idcard
-  static Future<IdCardOcrResult> ocrIdCard({
-    required String base64Image,
-    String mimeType = 'image/jpeg',
-  }) async {
-    final data = await ApiClient.post('/api/residents/ocr/idcard', body: {
-      'base64Image': base64Image,
-      'mimeType': mimeType,
-    });
-    return IdCardOcrResult.fromJson(Map<String, dynamic>.from(data as Map));
-  }
-
-  /// OCR CCCD (giữ API cũ) — trả về map fullName/idCardNumber.
-  static Future<Map<String, String>> ocrCccd({
-    required String base64Image,
-    required String mimeType,
-  }) async {
-    final r = await ocrIdCard(base64Image: base64Image, mimeType: mimeType);
-    return {'fullName': r.fullName, 'idCardNumber': r.idCardNumber};
   }
 }

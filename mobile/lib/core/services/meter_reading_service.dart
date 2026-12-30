@@ -123,45 +123,12 @@ class MeterReading {
   bool get isMeterReset => newReading != null && newReading! < oldReading;
 }
 
-/// Gợi ý từ OCR (UC71). Không bao giờ được tự lưu (BR71.6).
-class OcrSuggestion {
-  final double value;
-
-  /// Độ tin cậy 0–100.
-  final double confidence;
-
-  /// Chỉ số cũ hệ thống sẽ dùng (backend tự xác định).
-  final double? oldReading;
-
-  OcrSuggestion({required this.value, required this.confidence, this.oldReading});
-
-  factory OcrSuggestion.fromJson(Map<String, dynamic> json) {
-    return OcrSuggestion(
-      value: _toDouble(json['newReading']) ?? 0,
-      confidence: MeterRules.normalizeConfidence(_toDouble(json['ocrConfidence'])),
-      oldReading: _toDouble(json['oldReading']),
-    );
-  }
-
-  /// Dưới ngưỡng 90%: phải để người dùng xác nhận/kiểm tra kỹ.
-  bool get needsReview => MeterRules.needsReview(confidence);
-
-  /// Dưới 70%: cảnh báo đỏ theo BR71.4.
-  bool get isLowConfidence => MeterRules.isLowConfidence(confidence);
-}
-
 /// Điểm dữ liệu biểu đồ tiêu thụ.
 class ConsumptionPoint {
   final String monthKey;
   final double consumption;
   final bool meterReset;
   ConsumptionPoint(this.monthKey, this.consumption, {this.meterReset = false});
-}
-
-/// OCR quá giờ chờ (BR71.2) — chuyển sang nhập tay.
-class OcrTimeoutException implements Exception {
-  @override
-  String toString() => 'Nhận diện quá ${MeterRules.ocrTimeout.inSeconds} giây. Vui lòng nhập chỉ số bằng tay.';
 }
 
 /// Quy tắc nghiệp vụ thuần (không gọi mạng) để dễ kiểm thử.
@@ -173,10 +140,6 @@ class MeterRules {
 
   /// Ngưỡng cảnh báo đỏ "Kết quả có thể không chính xác" (BR71.4).
   static const double lowConfidenceThreshold = 70;
-
-  /// Giới hạn thời gian OCR (BR71.2). SRS ghi 5 giây, nhưng gồm cả tải ảnh lên và chờ
-  /// Gemini đọc nên thường không kịp; người dùng vẫn bỏ qua để nhập tay được bất cứ lúc nào.
-  static const Duration ocrTimeout = Duration(seconds: 30);
 
   /// Ngưỡng tiêu thụ bất thường so với trung bình 3 tháng (BR70.7).
   static const double anomalyFactor = 1.3;
@@ -392,30 +355,6 @@ class MeterReadingApi {
         ? await ApiClient.post(_base, body: body)
         : await ApiClient.post(_base, body: body, timeout: timeout);
     return MeterReading.fromJson(Map<String, dynamic>.from(data as Map));
-  }
-
-  /// UC71: nhận diện số từ ảnh. Quá [timeout] → [OcrTimeoutException].
-  static Future<OcrSuggestion> recognize({
-    required int roomId,
-    required int serviceId,
-    required String billingMonth,
-    required String base64Image,
-    required String mimeType,
-    Duration timeout = MeterRules.ocrTimeout,
-  }) async {
-    try {
-      final data = await ApiClient.post('$_base/ocr', body: {
-        'roomId': roomId,
-        'serviceId': serviceId,
-        'billingMonth': billingMonth,
-        'base64Image': base64Image,
-        'mimeType': mimeType,
-        // Dài hơn [timeout] để luôn hết giờ ở dưới, ra đúng câu báo của OCR.
-      }, timeout: timeout + const Duration(seconds: 5)).timeout(timeout);
-      return OcrSuggestion.fromJson(Map<String, dynamic>.from(data as Map));
-    } on TimeoutException {
-      throw OcrTimeoutException();
-    }
   }
 
   static Future<MeterReading> approve(int id) async {

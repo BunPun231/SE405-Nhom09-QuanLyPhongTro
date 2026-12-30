@@ -637,7 +637,12 @@ public class SettlementService {
         }
         validateDamages(damages);
 
-        long daysLived = moveOutDate.getDayOfMonth();
+        // Khách vào ở ngay trong tháng trả phòng thì tính từ ngày bắt đầu hợp đồng, còn lại tính từ ngày 1.
+        java.time.LocalDate firstDay = moveOutDate.withDayOfMonth(1);
+        if (contract.getStartDate() != null && contract.getStartDate().isAfter(firstDay)) {
+            firstDay = contract.getStartDate();
+        }
+        long daysLived = Math.max(0, java.time.temporal.ChronoUnit.DAYS.between(firstDay, moveOutDate) + 1);
         int daysInMonth = YearMonth.from(moveOutDate).lengthOfMonth();
         BigDecimal proRatedRent = contract.getRentPrice()
             .multiply(BigDecimal.valueOf(daysLived))

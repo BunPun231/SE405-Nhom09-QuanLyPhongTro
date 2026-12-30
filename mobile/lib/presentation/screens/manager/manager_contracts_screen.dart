@@ -40,6 +40,8 @@ class _ManagerContractsScreenState extends State<ManagerContractsScreen> {
   static const int _pageSize = 20;
 
   List<MotelResult> _motels = [];
+
+  /// Khu đang lọc; null = tất cả khu trọ.
   MotelResult? _motel;
   List<RoomResult> _rooms = [];
   final Map<String, String> _residentNames = {};
@@ -79,7 +81,7 @@ class _ManagerContractsScreenState extends State<ManagerContractsScreen> {
     try {
       final motels = await MotelService.list(size: 100);
       _motels = motels.content;
-      _motel = _motels.isNotEmpty ? _motels.first : null;
+      _motel = _motels.length == 1 ? _motels.first : null;
       await Future.wait([_loadRooms(), _loadResidents()]);
       await _reload();
     } catch (e) {
@@ -92,7 +94,15 @@ class _ManagerContractsScreenState extends State<ManagerContractsScreen> {
   Future<void> _loadRooms() async {
     final motel = _motel;
     if (motel == null) {
-      _rooms = [];
+      final all = <RoomResult>[];
+      for (final m in _motels) {
+        try {
+          all.addAll((await RoomService.list(m.id, size: 500)).content);
+        } catch (_) {
+          // Không tải được phòng của khu này: thẻ hợp đồng dùng mã phòng thay cho số phòng.
+        }
+      }
+      _rooms = all;
       return;
     }
     try {
@@ -119,22 +129,36 @@ class _ManagerContractsScreenState extends State<ManagerContractsScreen> {
 
   _StatusFilter get _filter => _filters.firstWhere((f) => f.key == _filterKey);
 
+  /// Mọi khu: máy chủ trả hết một lần, lọc trạng thái ở app.
+  Future<PageResponse<ContractResult>> _listAllMotels() async {
+    final f = _filter;
+    final list = (await ContractService.listAll())
+        .where((c) => f.expiring
+            ? ContractRules.isExpiringSoon(c.status, c.endDate)
+            : f.status == null || c.status == f.status || (f.status == 'CANCELED' && c.status == 'CANCELLED'))
+        .toList()
+      ..sort((a, b) => (b.createdAt ?? '').compareTo(a.createdAt ?? ''));
+    return PageResponse(content: list, totalElements: list.length, totalPages: 1, size: list.length, number: 0);
+  }
+
   Future<void> _reload() async {
     final motel = _motel;
-    if (motel == null) return;
+    if (_motels.isEmpty) return;
     setState(() {
       _loadingList = true;
       _error = null;
     });
     try {
-      final res = await ContractService.listByMotel(
-        motel.id,
-        status: _filter.status,
-        expiring: _roomId == null && _filter.expiring,
-        roomId: _roomId,
-        page: 0,
-        size: _pageSize,
-      );
+      final res = motel == null
+          ? await _listAllMotels()
+          : await ContractService.listByMotel(
+              motel.id,
+              status: _filter.status,
+              expiring: _roomId == null && _filter.expiring,
+              roomId: _roomId,
+              page: 0,
+              size: _pageSize,
+            );
       _contracts
         ..clear()
         ..addAll(_applyExpiringIfRoom(res.content));
@@ -183,7 +207,7 @@ class _ManagerContractsScreenState extends State<ManagerContractsScreen> {
   }
 
   Future<void> _changeMotel(MotelResult? motel) async {
-    if (motel == null || motel.id == _motel?.id) return;
+    if (motel?.id == _motel?.id) return;
     setState(() {
       _motel = motel;
       _roomId = null;
@@ -194,7 +218,9 @@ class _ManagerContractsScreenState extends State<ManagerContractsScreen> {
 
   String _roomLabel(int roomId) {
     for (final r in _rooms) {
-      if (r.id == roomId) return 'Phòng ${r.roomNumber}';
+      if (r.id != roomId) continue;
+      final motel = _motel == null ? _motels.where((m) => m.id == r.motelId) : const <MotelResult>[];
+      return motel.isEmpty ? 'Phòng ${r.roomNumber}' : 'Phòng ${r.roomNumber}, ${motel.first.name}';
     }
     return 'Phòng #$roomId';
   }
@@ -288,17 +314,19 @@ class _ManagerContractsScreenState extends State<ManagerContractsScreen> {
           Row(
             children: [
               Expanded(
-                child: DropdownButtonFormField<int>(
+                child: DropdownButtonFormField<int?>(
                   initialValue: _motel?.id,
                   isExpanded: true,
                   decoration: const InputDecoration(
                     labelText: 'Khu trọ',
                     prefixIcon: Icon(Icons.home_work_outlined, size: 18),
                   ),
-                  items: _motels
-                      .map((m) => DropdownMenuItem(value: m.id, child: Text(m.name, overflow: TextOverflow.ellipsis)))
-                      .toList(),
-                  onChanged: (id) => _changeMotel(_motels.firstWhere((m) => m.id == id)),
+                  items: [
+                    if (_motels.length > 1) const DropdownMenuItem<int?>(value: null, child: Text('Tất cả khu trọ')),
+                    for (final m in _motels)
+                      DropdownMenuItem<int?>(value: m.id, child: Text(m.name, overflow: TextOverflow.ellipsis)),
+                  ],
+                  onChanged: (id) => _changeMotel(id == null ? null : _motels.firstWhere((m) => m.id == id)),
                 ),
               ),
               const SizedBox(width: 10),
@@ -310,7 +338,8 @@ class _ManagerContractsScreenState extends State<ManagerContractsScreen> {
                   decoration: const InputDecoration(labelText: 'Phòng'),
                   items: [
                     const DropdownMenuItem<int?>(value: null, child: Text('Tất cả phòng')),
-                    ..._rooms.map((r) => DropdownMenuItem<int?>(value: r.id, child: Text('Phòng ${r.roomNumber}'))),
+                    if (_motel != null)
+                      ..._rooms.map((r) => DropdownMenuItem<int?>(value: r.id, child: Text('Phòng ${r.roomNumber}'))),
                   ],
                   onChanged: (id) {
                     setState(() => _roomId = id);
