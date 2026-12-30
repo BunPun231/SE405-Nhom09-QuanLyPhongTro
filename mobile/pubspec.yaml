@@ -41,7 +41,6 @@ flutter:
     - assets/models/ghostfacenet.tflite
     - assets/models/best.tflite
     - assets/models/labels.txt
-    - test/fixtures/cccd_sample.jpg
 
 hooks:
   user_defines:
