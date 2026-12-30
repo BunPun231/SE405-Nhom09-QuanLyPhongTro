@@ -403,12 +403,12 @@ class _TenantFormScreenState extends State<TenantFormScreen> {
         ],
         if (!widget.isEditing && _front != null && !_ocrRunning) ...[
           const SizedBox(height: 8),
-          OnlineOnly(child: TextButton.icon(
+          TextButton.icon(
             onPressed: () => _runOcr(_front!),
             icon: const Icon(Icons.refresh_rounded),
             label: const Text('Đọc lại thông tin từ ảnh mặt trước'),
             style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-          )),
+          ),
         ],
       ],
     );
