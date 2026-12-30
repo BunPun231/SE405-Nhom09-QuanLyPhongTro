@@ -88,7 +88,11 @@ class _ManagerTenantsScreenState extends State<ManagerTenantsScreen> {
       _loadBalances(res.content);
     } catch (e) {
       if (!mounted || req != _requestId) return;
-      setState(() => _error = tenantErrorText(e));
+      setState(() {
+        // Bỏ danh sách của bộ lọc trước để lần tải lại hiện vòng xoay, không nháy dữ liệu cũ.
+        _items.clear();
+        _error = tenantErrorText(e);
+      });
     } finally {
       if (mounted && req == _requestId) setState(() => _loading = false);
     }
