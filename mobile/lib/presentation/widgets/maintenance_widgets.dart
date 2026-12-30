@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/offline/offline_images.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import '../../core/constants/app_colors.dart';
@@ -260,13 +261,13 @@ Widget _imageStrip(BuildContext context, List<String> urls) {
           context: context,
           builder: (_) => Dialog(
             backgroundColor: Colors.transparent,
-            child: ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.network(urls[i], fit: BoxFit.contain)),
+            child: ClipRRect(borderRadius: BorderRadius.circular(12), child: Image(image: OfflineImages.provider(urls[i]), fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined, color: Colors.white, size: 48))),
           ),
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(10),
-          child: Image.network(
-            urls[i],
+          child: Image(
+            image: OfflineImages.provider(urls[i]),
             width: 90,
             height: 90,
             fit: BoxFit.cover,

@@ -107,7 +107,7 @@ class _ManagerReportsScreenState extends State<ManagerReportsScreen> {
                 child: _dropFilter<int>(
                   value: _year,
                   isExpanded: true,
-                  items: [2024, 2025, 2026, 2027].map((y) => DropdownMenuItem(value: y, child: Text('Năm $y', style: const TextStyle(fontSize: 12)))).toList(),
+                  items: ReportService.years.map((y) => DropdownMenuItem(value: y, child: Text('Năm $y', style: const TextStyle(fontSize: 12)))).toList(),
                   onChanged: (v) { if (v != null) { setState(() => _year = v); _fetchData(); } },
                 ),
               ),

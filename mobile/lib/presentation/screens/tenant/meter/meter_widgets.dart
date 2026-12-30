@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import '../../../../core/offline/offline_images.dart';
 
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/meter_reading_service.dart';
@@ -236,10 +237,9 @@ class _MeterImageThumbState extends State<MeterImageThumb> {
             height: size,
             child: bytes != null
                 ? Image.memory(bytes, fit: BoxFit.cover, cacheWidth: (size * 3).round(), errorBuilder: _broken)
-                : Image.network(
-                    url,
+                : Image(
+                    image: ResizeImage(OfflineImages.provider(url), width: (size * 3).round()),
                     fit: BoxFit.cover,
-                    cacheWidth: (size * 3).round(),
                     errorBuilder: _broken,
                     loadingBuilder: (c, child, p) => p == null
                         ? child
@@ -290,7 +290,7 @@ Future<void> showMeterImage(BuildContext context, String url, {String title = 'á
               maxScale: 5,
               child: bytes != null
                   ? Image.memory(bytes, fit: BoxFit.contain, errorBuilder: broken)
-                  : Image.network(url, fit: BoxFit.contain, errorBuilder: broken),
+                  : Image(image: OfflineImages.provider(url), fit: BoxFit.contain, errorBuilder: broken),
             ),
           ),
           const SizedBox(height: 12),

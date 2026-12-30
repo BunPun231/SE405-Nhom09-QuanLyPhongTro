@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../../core/offline/offline_images.dart';
 
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/network/api_client.dart';
@@ -374,8 +375,8 @@ class _ContractDetailScreenState extends State<ContractDetailScreen> {
                           height: 88,
                           child: f.meta['url'] == null
                               ? const Icon(Icons.insert_drive_file_outlined)
-                              : Image.network(
-                                  f.meta['url'].toString(),
+                              : Image(
+                                  image: OfflineImages.provider(f.meta['url'].toString()),
                                   fit: BoxFit.cover,
                                   errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined),
                                 ),
@@ -401,7 +402,11 @@ class _ContractDetailScreenState extends State<ContractDetailScreen> {
               alignment: Alignment.centerRight,
               child: IconButton(tooltip: 'Đóng', onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close_rounded)),
             ),
-            Flexible(child: InteractiveViewer(child: Image.network(url, fit: BoxFit.contain))),
+            Flexible(child: InteractiveViewer(child: Image(
+              image: OfflineImages.provider(url),
+              fit: BoxFit.contain,
+              errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined, size: 48),
+            ))),
           ],
         ),
       ),
