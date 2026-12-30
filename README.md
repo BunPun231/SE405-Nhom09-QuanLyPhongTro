@@ -2,9 +2,32 @@
 
 [![Java](https://img.shields.io/badge/Java-21-orange)]()
 [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.3.4-green)]()
+[![Flutter](https://img.shields.io/badge/Flutter-Mobile-blue)]()
 [![License](https://img.shields.io/badge/license-MIT-blue)]()
 
 A **multi-tenant SaaS platform** for boarding house management in Vietnam. Built with **Modular Monolith** architecture using Spring Boot.
+
+> **Smart Room Rental – Quản lý phòng trọ thông minh**: nền tảng SaaS quản lý nhà trọ đa người thuê (multi-tenant), gồm **Web (React + Vite)**, **Backend (Spring Boot)** và **Mobile (Flutter)** với OCR công tơ, quét QR CCCD và Face Scan Kiosk.
+
+## 👥 Giới thiệu nhóm
+
+**Nhóm 09**
+
+| Thành viên | MSSV | Vai trò / Module phụ trách |
+|------------|------|----------------------------|
+| Trần Thiên Quang | 23521293 | AI/OCR (Meter, CCCD QR, Face) |
+| Lê Anh Tuấn | 23521711 | Mobile Flutter |
+| Nguyễn Xuân Nhật Minh | 23520946 | Backend / Nghiệp vụ |
+| Trần Thị Thu Hoài | 23520509 | Frontend Web / Báo cáo |
+
+## 🎓 Thông tin đồ án
+
+| Mục | Nội dung |
+|-----|----------|
+| **Tên đề tài** | Smart Room Rental – Quản lý phòng trọ thông minh |
+| **Môn học** | SE405.R11 – Chuyên đề Mobile and Pervasive Computing |
+| **GVHD** | Nguyễn Tấn Toàn |
+| **Repository** | https://github.com/BunPun231/SE405-Nhom09-QuanLyPhongTro |
 
 ## 📋 Table of Contents
 
@@ -60,6 +83,16 @@ Each module is self-contained with its own domain, application, infrastructure, 
 | **Icons & Charts** | Lucide React, Recharts |
 | **Data Fetching** | Axios, React Query (TanStack) |
 
+### Mobile
+| Layer | Technology |
+|-------|-----------|
+| **Framework** | Flutter 3.x (Dart) |
+| **Local DB / State** | SharedPreferences |
+| **OCR & AI** | YOLOv8 / TFLite (meter reading), Google ML Kit (face detection, text recognition), WeChatQRCode / zxing2 (CCCD QR) |
+| **Face Recognition** | TFLite MobileFaceNet / GhostFaceNet |
+| **Flavors** | Manager (`manager`), Kiosk Gate (`gate`) |
+
+
 ## 🚀 Quick Start
 
 ### Prerequisites
@@ -105,6 +138,22 @@ npm install
 npm run dev
 ```
 *(App frontend sẽ chạy ở **http://localhost:5173**)*
+
+**4. Chạy Mobile Flutter (Cần cài đặt Flutter SDK):**
+```bash
+cd mobile
+flutter pub get
+
+# Chạy app quản lý (Flavor manager)
+flutter run --flavor manager -t lib/main.dart
+
+# Chạy kiosk cổng nhận diện khuôn mặt (Flavor gate)
+flutter run --flavor gate -t lib/main_gate.dart
+
+# Kết nối điện thoại thật / API thực tế qua mạng LAN / ngrok
+flutter run --flavor manager -t lib/main.dart --dart-define=API_BASE_URL=http://<IP_MAY_TINH>:8080
+```
+
 
 ### Access APIs
 - **Frontend App**: http://localhost:5173
