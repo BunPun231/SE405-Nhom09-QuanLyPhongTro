@@ -1,9 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/offline/offline_writes.dart';
+import '../../../core/offline/outbox.dart';
 import '../../../core/services/device_service.dart';
 import '../../../core/services/maintenance_service.dart';
 import '../../widgets/maintenance_widgets.dart';
+import '../../widgets/outbox_list.dart';
 
 class TechnicianTasksScreen extends StatefulWidget {
   const TechnicianTasksScreen({Key? key}) : super(key: key);
@@ -17,12 +22,47 @@ class _TechnicianTasksScreenState extends State<TechnicianTasksScreen> {
   String _filter = 'TODO'; // TODO | DONE | ALL
   bool _isLoading = true;
   String? _error;
+  StreamSubscription<OutboxItem>? _sentSub;
 
   @override
   void initState() {
     super.initState();
     _load();
+    _sentSub = Outbox.sent
+        .where((i) => i.kind == OfflineWrites.completeKind)
+        .listen((_) => _load(showLoading: false));
   }
+
+  @override
+  void dispose() {
+    _sentSub?.cancel();
+    super.dispose();
+  }
+
+  /// Phiếu đã có lần hoàn thành chờ gửi thì không cho hoàn thành lần nữa.
+  Widget _completeAction(MaintenanceTicketResult t) => ValueListenableBuilder<List<OutboxItem>>(
+        valueListenable: Outbox.items,
+        builder: (context, items, _) {
+          final key = OfflineWrites.completeKey(t.id);
+          final queued = items.where((i) => i.dedupeKey == key);
+          if (queued.isEmpty) {
+            return ElevatedButton(
+              onPressed: () => _showCompleteSheet(t),
+              style: ElevatedButton.styleFrom(backgroundColor: AppColors.success),
+              child: const Text('Xác Nhận Hoàn Thành',
+                  style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+            );
+          }
+          return Chip(
+            avatar: const Icon(Icons.cloud_upload_outlined, size: 16, color: Color(0xFFB45309)),
+            label: Text(
+              queued.first.failed ? 'Hoàn thành chưa gửi được' : 'Đã xong, chờ gửi',
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFFB45309)),
+            ),
+            backgroundColor: const Color(0xFFFFF4E5),
+          );
+        },
+      );
 
   Future<void> _load({bool showLoading = true}) async {
     if (showLoading) setState(() => _isLoading = true);
@@ -155,16 +195,21 @@ class _TechnicianTasksScreenState extends State<TechnicianTasksScreen> {
                             error = null;
                           });
                           try {
-                            await MaintenanceService.complete(
-                              t.id,
+                            final sent = await OfflineWrites.completeTicket(
+                              ticketId: t.id,
+                              title: 'Hoàn thành sửa chữa phòng ${t.roomNumber}: ${t.categoryLabel}',
                               note: noteController.text.trim(),
-                              usedDeviceId: deviceId,
-                              usedQuantity: deviceId != null ? quantity : null,
+                              deviceId: deviceId,
+                              quantity: quantity,
                               photos: photos,
                             );
                             if (sheetContext.mounted) Navigator.pop(sheetContext);
-                            _toast('Đã hoàn thành công việc');
-                            _load();
+                            if (sent == null) {
+                              _toast('Đã lưu trên máy, sẽ gửi khi có mạng');
+                            } else {
+                              _toast('Đã hoàn thành công việc');
+                              _load();
+                            }
                           } catch (e) {
                             setSheet(() {
                               submitting = false;
@@ -208,6 +253,7 @@ class _TechnicianTasksScreenState extends State<TechnicianTasksScreen> {
                     const SizedBox(height: 12),
                     _buildFilters(),
                     const SizedBox(height: 12),
+                    const OutboxList(kind: OfflineWrites.completeKind),
                     if (_visible.isEmpty)
                       Padding(
                         padding: const EdgeInsets.only(top: 60),
@@ -228,13 +274,7 @@ class _TechnicianTasksScreenState extends State<TechnicianTasksScreen> {
                           showReporter: true,
                           onTap: () => showMaintenanceTicketDetail(context, t),
                           actions: [
-                            if (_isTodo(t))
-                              ElevatedButton(
-                                onPressed: () => _showCompleteSheet(t),
-                                style: ElevatedButton.styleFrom(backgroundColor: AppColors.success),
-                                child: const Text('Xác Nhận Hoàn Thành',
-                                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                              ),
+                            if (_isTodo(t)) _completeAction(t),
                           ],
                         )),
                   ],

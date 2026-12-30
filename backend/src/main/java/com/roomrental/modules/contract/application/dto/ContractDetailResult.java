@@ -31,6 +31,11 @@ public record ContractDetailResult(
         List<String> residentUserIds,
         List<ContractServiceItemResult> serviceItems,
         int appendicesCount,
-        String roomNumber
+        String roomNumber,
+        String motelName,
+        String primaryResidentFullName,
+        String primaryResidentPhone,
+        String cancelReason,
+        String moveOutReason
 ) {
 }

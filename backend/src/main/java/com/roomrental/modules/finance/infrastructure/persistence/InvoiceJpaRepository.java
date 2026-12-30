@@ -21,6 +21,7 @@ public interface InvoiceJpaRepository extends JpaRepository<InvoiceEntity, Long>
     Page<InvoiceEntity> findByContractIdAndIsDeletedFalse(Long contractId, Pageable pageable);
     Page<InvoiceEntity> findByTenantIdAndContractIdInAndIsDeletedFalse(UUID tenantId, List<Long> contractIds, Pageable pageable);
     Page<InvoiceEntity> findByTenantIdAndStatusAndIsDeletedFalse(UUID tenantId, com.roomrental.modules.finance.domain.model.Invoice.InvoiceStatus status, Pageable pageable);
+    Page<InvoiceEntity> findByTenantIdAndContractIdInAndStatusAndIsDeletedFalse(UUID tenantId, List<Long> contractIds, com.roomrental.modules.finance.domain.model.Invoice.InvoiceStatus status, Pageable pageable);
     long countByTenantIdAndIsDeletedFalse(UUID tenantId);
     
     @Query("SELECT i FROM FinanceInvoiceEntity i WHERE i.tenantId = :tenantId AND i.isDeleted = false " +
@@ -53,6 +54,7 @@ public interface InvoiceJpaRepository extends JpaRepository<InvoiceEntity, Long>
                                                    Pageable pageable);
     
     boolean existsByContractIdAndBillingMonthAndIsDeletedFalse(Long contractId, LocalDate billingMonth);
+    boolean existsByRoomIdAndBillingMonthAndInvoiceTypeAndStatusNotAndIsDeletedFalse(Long roomId, LocalDate billingMonth, com.roomrental.modules.finance.domain.model.Invoice.InvoiceType invoiceType, com.roomrental.modules.finance.domain.model.Invoice.InvoiceStatus status);
     boolean existsByContractIdAndStatusAndBillingMonthLessThanEqual(Long contractId, com.roomrental.modules.finance.domain.model.Invoice.InvoiceStatus status, LocalDate billingMonth);
 
     

@@ -24,7 +24,7 @@ public final class SecurityUtils {
     public static UUID getCurrentUserId() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth == null || auth.getPrincipal() == null) {
-            throw new BaseException(HttpStatus.UNAUTHORIZED, "AUTH_REQUIRED", "Authentication required");
+            throw new BaseException(HttpStatus.UNAUTHORIZED, "AUTH_REQUIRED", "Vui lòng đăng nhập để tiếp tục");
         }
         return UUID.fromString(auth.getPrincipal().toString());
     }
@@ -52,7 +52,7 @@ public final class SecurityUtils {
     public static UUID requireTenantId() {
         String tenantId = TenantContext.getCurrentTenantId();
         if (tenantId == null || tenantId.isBlank()) {
-            throw new BaseException(HttpStatus.BAD_REQUEST, "TENANT_REQUIRED", "Missing tenant context");
+            throw new BaseException(HttpStatus.BAD_REQUEST, "TENANT_REQUIRED", "Không xác định được tài khoản quản lý. Vui lòng đăng nhập lại.");
         }
         return UUID.fromString(tenantId);
     }

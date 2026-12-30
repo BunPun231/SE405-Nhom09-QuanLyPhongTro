@@ -5,12 +5,16 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.roomrental.common.exception.BaseException;
 import com.roomrental.modules.finance.domain.port.OcrPort;
 import com.roomrental.modules.finance.domain.port.OcrResult;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
 
 import java.math.BigDecimal;
@@ -22,6 +26,8 @@ import java.util.Map;
 @Component
 @ConditionalOnProperty(name = "app.ocr.provider", havingValue = "GEMINI")
 public class GeminiOcrAdapter implements OcrPort {
+
+    private static final Logger log = LoggerFactory.getLogger(GeminiOcrAdapter.class);
 
     @Value("${app.gemini.api-key:}")
     private String apiKey;
@@ -107,6 +113,8 @@ public class GeminiOcrAdapter implements OcrPort {
             double confidence = 95.0; // Standard high confidence with schema validation
 
             return new OcrResult(readingVal, confidence, jsonText);
+        } catch (RestClientException e) {
+            throw serviceUnavailable(e);
         } catch (Exception e) {
             e.printStackTrace();
             if (e instanceof BaseException be) throw be;
@@ -185,10 +193,19 @@ public class GeminiOcrAdapter implements OcrPort {
                 throw BaseException.badRequest("Không đọc được thông tin CCCD từ ảnh. Vui lòng chụp lại rõ nét hơn hoặc nhập tay.");
             }
             return objectMapper.writeValueAsString(parsed);
+        } catch (RestClientException e) {
+            throw serviceUnavailable(e);
         } catch (Exception e) {
             e.printStackTrace();
             if (e instanceof BaseException be) throw be;
             throw BaseException.badRequest("Không đọc được thông tin CCCD từ ảnh. Vui lòng chụp lại rõ nét hơn hoặc nhập tay.");
         }
+    }
+
+    /** Lỗi khi gọi Gemini (hết hạn mức, sai khóa API, mất mạng...): không phải do ảnh, nên không bảo người dùng chụp lại. */
+    private static BaseException serviceUnavailable(RestClientException e) {
+        log.error("Gemini OCR request failed", e);
+        return new BaseException(HttpStatus.SERVICE_UNAVAILABLE, "OCR_UNAVAILABLE",
+                "Chức năng đọc ảnh tự động đang gián đoạn. Vui lòng nhập tay hoặc thử lại sau.");
     }
 }

@@ -1,10 +1,12 @@
 package com.roomrental.modules.contract.infrastructure.adapter;
 
+import com.roomrental.common.event.DashboardDataChangedEvent;
 import com.roomrental.modules.contract.domain.model.Contract;
 import com.roomrental.modules.contract.domain.repository.ContractRepository;
 import com.roomrental.modules.contract.infrastructure.mapper.ContractMapper;
 import com.roomrental.modules.contract.infrastructure.persistence.ContractEntity;
 import com.roomrental.modules.contract.infrastructure.persistence.ContractJpaRepository;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
@@ -22,16 +24,20 @@ import org.springframework.data.domain.Pageable;
 public class ContractRepositoryAdapter implements ContractRepository {
     private final ContractJpaRepository jpaRepository;
     private final ContractMapper mapper;
+    private final ApplicationEventPublisher eventPublisher;
 
-    public ContractRepositoryAdapter(ContractJpaRepository jpaRepository, ContractMapper mapper) {
+    public ContractRepositoryAdapter(ContractJpaRepository jpaRepository, ContractMapper mapper,
+            ApplicationEventPublisher eventPublisher) {
         this.jpaRepository = jpaRepository;
         this.mapper = mapper;
+        this.eventPublisher = eventPublisher;
     }
 
     @Override
     public Contract save(Contract contract) {
         ContractEntity entity = mapper.toEntity(contract);
         ContractEntity saved = jpaRepository.save(entity);
+        eventPublisher.publishEvent(new DashboardDataChangedEvent(saved.getTenantId()));
         return mapper.toDomain(saved);
     }
 
@@ -71,6 +77,14 @@ public class ContractRepositoryAdapter implements ContractRepository {
     }
 
     @Override
+    public Page<Contract> findByTenantIdAndMotelIdAndRoomId(UUID tenantId, Long motelId, Long roomId, String status, Pageable pageable) {
+        Page<ContractEntity> page = status == null || status.isBlank()
+                ? jpaRepository.findByTenantIdAndMotelIdAndRoomId(tenantId, motelId, roomId, pageable)
+                : jpaRepository.findByTenantIdAndMotelIdAndRoomIdAndStatus(tenantId, motelId, roomId, status, pageable);
+        return page.map(mapper::toDomain);
+    }
+
+    @Override
     public List<Contract> findByRoomId(Long roomId) {
         return jpaRepository.findByRoomId(roomId).stream()
                 .map(mapper::toDomain)
@@ -98,7 +112,9 @@ public class ContractRepositoryAdapter implements ContractRepository {
 
     @Override
     public void delete(Long id) {
+        Optional<UUID> tenantId = jpaRepository.findById(id).map(ContractEntity::getTenantId);
         jpaRepository.deleteById(id);
+        tenantId.ifPresent(t -> eventPublisher.publishEvent(new DashboardDataChangedEvent(t)));
     }
 
     @Override

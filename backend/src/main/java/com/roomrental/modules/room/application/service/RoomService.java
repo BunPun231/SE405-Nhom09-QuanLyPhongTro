@@ -68,7 +68,7 @@ public class RoomService {
     @Transactional(rollbackFor = Exception.class)
     public List<RoomResult> createBulk(Long motelId, List<RoomCreateCommand> commands) {
         if (commands == null || commands.isEmpty()) {
-            throw BaseException.badRequest("rooms: required");
+            throw BaseException.badRequest("Vui lòng nhập danh sách phòng");
         }
 
         List<RoomResult> results = new ArrayList<>();
@@ -206,7 +206,7 @@ public class RoomService {
         Room room = findRoom(motelId, roomId);
         if (room.getStatus() != RoomStatus.EMPTY) {
             throw new BaseException(HttpStatus.CONFLICT, "ROOM_NOT_EMPTY",
-                    "Chỉ có thể xóa phòng ở trạng thái Trống. Trạng thái hiện tại: " + room.getStatus());
+                    "Chỉ xóa được phòng đang Trống. Hãy kết thúc hợp đồng hoặc đổi trạng thái phòng trước.");
         }
         room.setDeleted(true);
         roomRepository.save(room);

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { Gauge, RefreshCw, AlertCircle, CheckCircle2, XCircle, Camera, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useNavigate } from "react-router-dom";
@@ -575,6 +575,14 @@ export function MeterReadingPage() {
   const [bulkLoading, setBulkLoading] = useState(false);
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
 
+  // Chỉ lượt tải mới nhất của khu trọ đang chọn được ghi kết quả lên bảng: lượt cũ về muộn
+  // (đổi khu trọ khi đang tải, hoặc tải lại sau khi duyệt ở khu trọ trước) bị bỏ qua.
+  const latestLoadRef = useRef(0);
+  const currentMotelIdRef = useRef<number | null>(null);
+  useEffect(() => {
+    currentMotelIdRef.current = selectedMotelId;
+  }, [selectedMotelId]);
+
   // Fetch motels for manager
   useEffect(() => {
     if (isManager) {
@@ -586,6 +594,9 @@ export function MeterReadingPage() {
   }, [isManager]);
 
   const fetchData = useCallback(async () => {
+    if (currentMotelIdRef.current !== selectedMotelId) return;
+    const loadId = ++latestLoadRef.current;
+    const isStale = () => loadId !== latestLoadRef.current;
     setLoading(true);
     try {
       if (isManager) {
@@ -606,6 +617,7 @@ export function MeterReadingPage() {
         );
         const registered: Record<number, Set<number>> = {};
         for (let i = 0; i < targets.length; i += 8) {
+          if (isStale()) return;
           await Promise.all(
             targets.slice(i, i + 8).map(async (room) => {
               try {
@@ -617,6 +629,7 @@ export function MeterReadingPage() {
             })
           );
         }
+        if (isStale()) return;
         setRooms(roomsRes.content);
         setServices(servicesRes.filter(isMeteredService));
         setReadings(readingsRes.content);
@@ -625,6 +638,7 @@ export function MeterReadingPage() {
         // Tenant view
         // 1. Fetch user's contracts
         const contracts = await contractService.listByResident(user!.id);
+        if (isStale()) return;
         const active = contracts.find(c => c.status === "ACTIVE");
         if (!active) {
           setRooms([]);
@@ -637,6 +651,7 @@ export function MeterReadingPage() {
 
         // 2. Fetch contract detail to get motelId
         const detail = await contractService.getDetail(active.id);
+        if (isStale()) return;
         const motelId = (detail as any).motelId;
         if (!motelId) {
           setRooms([]);
@@ -652,6 +667,7 @@ export function MeterReadingPage() {
           serviceService.listByRoom(motelId, active.roomId),
           meterReadingService.list(active.roomId, undefined, 0, 1000)
         ]);
+        if (isStale()) return;
 
         setRooms([{ id: active.roomId, roomNumber: "của tôi" } as any]);
         setServices(servicesRes.filter(s =>
@@ -664,11 +680,18 @@ export function MeterReadingPage() {
       }
       setError(null);
     } catch (err) {
-      setError(extractError(err));
+      if (!isStale()) setError(extractError(err));
     } finally {
-      setLoading(false);
+      if (!isStale()) setLoading(false);
     }
   }, [selectedMotelId, isManager, user]);
+
+  const handleMotelChange = (motelId: number) => {
+    // Bỏ dữ liệu khu trọ cũ ngay, để các nút duyệt không áp dụng nhầm khi khu trọ mới chưa tải xong.
+    setRooms([]);
+    setError(null);
+    setSelectedMotelId(motelId);
+  };
 
   useEffect(() => {
     fetchData();
@@ -844,7 +867,7 @@ export function MeterReadingPage() {
               <select
                 id="meter-motel"
                 value={selectedMotelId ?? ""}
-                onChange={(e) => setSelectedMotelId(Number(e.target.value))}
+                onChange={(e) => handleMotelChange(Number(e.target.value))}
                 className={selectClass}
               >
                 {motels.map((m) => (

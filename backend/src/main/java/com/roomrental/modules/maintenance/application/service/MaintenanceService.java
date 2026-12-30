@@ -2,6 +2,7 @@ package com.roomrental.modules.maintenance.application.service;
 
 import com.roomrental.common.dto.PageResponse;
 import com.roomrental.common.exception.BaseException;
+import com.roomrental.common.util.DeviceTime;
 import com.roomrental.common.util.SecurityUtils;
 import com.roomrental.modules.auth.infrastructure.entity.UserEntity;
 import com.roomrental.modules.auth.infrastructure.repository.UserJpaRepository;
@@ -22,9 +23,11 @@ import com.roomrental.modules.maintenance.infrastructure.entity.MaintenanceTicke
 import com.roomrental.modules.maintenance.infrastructure.repository.MaintenanceDetailJpaRepository;
 import com.roomrental.modules.maintenance.infrastructure.repository.MaintenanceTicketJpaRepository;
 import com.roomrental.modules.room.domain.model.Room;
+import com.roomrental.modules.room.application.service.RoomAccessGuard;
 import com.roomrental.modules.room.domain.repository.RoomRepository;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -46,6 +49,7 @@ public class MaintenanceService {
     private final DeviceMovementLogJpaRepository deviceMovementLogJpaRepository;
     private final UserJpaRepository userRepository;
     private final CloudinaryService cloudinaryService;
+    private final RoomAccessGuard roomAccessGuard;
 
     public MaintenanceService(
             MaintenanceTicketJpaRepository ticketRepository,
@@ -55,7 +59,8 @@ public class MaintenanceService {
             DeviceUsageJpaRepository deviceUsageJpaRepository,
             DeviceMovementLogJpaRepository deviceMovementLogJpaRepository,
             UserJpaRepository userRepository,
-            CloudinaryService cloudinaryService) {
+            CloudinaryService cloudinaryService,
+            RoomAccessGuard roomAccessGuard) {
         this.ticketRepository = ticketRepository;
         this.detailRepository = detailRepository;
         this.roomRepository = roomRepository;
@@ -64,14 +69,23 @@ public class MaintenanceService {
         this.deviceMovementLogJpaRepository = deviceMovementLogJpaRepository;
         this.userRepository = userRepository;
         this.cloudinaryService = cloudinaryService;
+        this.roomAccessGuard = roomAccessGuard;
     }
 
     @Transactional
     public MaintenanceTicketResult createTicket(CreateTicketCommand command) {
         UUID reporterId = SecurityUtils.getCurrentUserId();
 
-        Room room = roomRepository.findById(command.roomId())
-                .orElseThrow(() -> BaseException.notFound("Room", command.roomId()));
+        // App gửi lại khi mất phản hồi: trả phiếu đã tạo, trước khi tải ảnh để không tải trùng
+        if (command.clientRequestId() != null) {
+            Optional<MaintenanceTicketEntity> existing = ticketRepository
+                    .findByReportedByAndClientRequestId(reporterId, command.clientRequestId());
+            if (existing.isPresent()) {
+                return toResult(existing.get());
+            }
+        }
+
+        roomAccessGuard.requireRoom(command.roomId());
 
         // Upload before_images to Cloudinary if present
         List<String> imageUrls = new ArrayList<>();
@@ -82,15 +96,17 @@ public class MaintenanceService {
                         String url = cloudinaryService.uploadImage(file, "maintenance/before");
                         if (url != null) imageUrls.add(url);
                     } catch (IOException e) {
-                        throw BaseException.badRequest("Failed to upload image: " + e.getMessage());
+                        throw BaseException.badRequest("Không tải được ảnh lên. Vui lòng thử lại.");
                     }
                 }
             }
         }
 
         MaintenanceTicketEntity ticket = new MaintenanceTicketEntity();
-        ticket.setRoomId(room.getId());
+        ticket.setRoomId(command.roomId());
         ticket.setReportedBy(reporterId);
+        ticket.setClientRequestId(command.clientRequestId());
+        ticket.setPerformedAt(DeviceTime.clamp(command.performedAt()));
         
         String cat = MaintenanceCategory.OTHER.name();
         if (command.category() != null && !command.category().isBlank()) {
@@ -126,15 +142,20 @@ public class MaintenanceService {
 
     @Transactional
     public MaintenanceTicketResult assignTicket(Long ticketId, AssignTicketCommand command) {
-        MaintenanceTicketEntity ticket = ticketRepository.findById(ticketId)
-                .orElseThrow(() -> BaseException.notFound("MaintenanceTicket", ticketId));
+        MaintenanceTicketEntity ticket = requireTicket(ticketId);
 
         if (MaintenanceStatus.COMPLETED.name().equalsIgnoreCase(ticket.getStatus())) {
             throw BaseException.badRequest("Phiếu bảo trì đã hoàn thành không thể mở lại");
         }
 
+        if (MaintenanceStatus.CANCELLED.name().equalsIgnoreCase(ticket.getStatus())) {
+            throw BaseException.badRequest("Phiếu bảo trì đã bị hủy không thể phân công");
+        }
+
         if (command.technicianId() != null) {
+            UUID tenantId = SecurityUtils.requireTenantId();
             UserEntity tech = userRepository.findById(command.technicianId())
+                    .filter(u -> tenantId.equals(u.getTenantId()) && "TECHNICIAN".equals(u.getRole()))
                     .orElseThrow(() -> BaseException.notFound("Technician", command.technicianId()));
             if ("LOCKED".equalsIgnoreCase(tech.getStatus())) {
                 throw BaseException.badRequest("Không thể phân công cho KTV đang bị khóa tài khoản");
@@ -151,14 +172,21 @@ public class MaintenanceService {
 
     @Transactional
     public MaintenanceTicketResult completeTicket(Long ticketId, CompleteTicketCommand command) {
-        MaintenanceTicketEntity ticket = ticketRepository.findById(ticketId)
-                .orElseThrow(() -> BaseException.notFound("MaintenanceTicket", ticketId));
+        MaintenanceTicketEntity ticket = requireAccess(ticketRepository.findForUpdateById(ticketId)
+                .orElseThrow(() -> BaseException.notFound("MaintenanceTicket", ticketId)));
 
         if (MaintenanceStatus.COMPLETED.name().equalsIgnoreCase(ticket.getStatus())) {
-            throw BaseException.badRequest("Phiếu bảo trì đã hoàn thành không thể mở lại");
+            // App gửi lại khi mất phản hồi: không trừ kho, không tải ảnh lần nữa
+            if (command.clientRequestId() != null
+                    && command.clientRequestId().equals(ticket.getCompletionRequestId())) {
+                return toResult(ticket);
+            }
+            throw new BaseException(HttpStatus.CONFLICT, "TICKET_ALREADY_COMPLETED",
+                    "Phiếu bảo trì này đã được hoàn thành trước đó");
         }
         if (MaintenanceStatus.CANCELLED.name().equalsIgnoreCase(ticket.getStatus())) {
-            throw BaseException.badRequest("Phiếu bảo trì đã bị hủy không thể hoàn thành");
+            throw new BaseException(HttpStatus.CONFLICT, "TICKET_CANCELLED",
+                    "Phiếu bảo trì đã bị hủy nên không thể hoàn thành");
         }
 
         Room room = roomRepository.findById(ticket.getRoomId())
@@ -173,7 +201,7 @@ public class MaintenanceService {
                         String url = cloudinaryService.uploadImage(file, "maintenance/after");
                         if (url != null) afterUrls.add(url);
                     } catch (IOException e) {
-                        throw BaseException.badRequest("Failed to upload after image: " + e.getMessage());
+                        throw BaseException.badRequest("Không tải được ảnh sau sửa chữa lên. Vui lòng thử lại.");
                     }
                 }
             }
@@ -249,16 +277,24 @@ public class MaintenanceService {
         }
 
         ticket.setStatus(MaintenanceStatus.COMPLETED.name());
-        ticket.setCompletedAt(OffsetDateTime.now());
-        ticket.setUpdatedAt(OffsetDateTime.now());
+        OffsetDateTime now = OffsetDateTime.now();
+        OffsetDateTime performedAt = DeviceTime.clamp(command.performedAt());
+        if (performedAt == null) {
+            performedAt = now;
+        } else if (performedAt.isBefore(ticket.getCreatedAt())) {
+            performedAt = ticket.getCreatedAt();
+        }
+        ticket.setCompletedAt(performedAt);
+        ticket.setCompletionReceivedAt(now);
+        ticket.setCompletionRequestId(command.clientRequestId());
+        ticket.setUpdatedAt(now);
 
         MaintenanceTicketEntity saved = ticketRepository.save(ticket);
         return toResult(saved);
     }
     @Transactional
     public MaintenanceTicketResult cancelTicket(Long ticketId, String cancelReason) {
-        MaintenanceTicketEntity ticket = ticketRepository.findById(ticketId)
-                .orElseThrow(() -> BaseException.notFound("MaintenanceTicket", ticketId));
+        MaintenanceTicketEntity ticket = requireTicket(ticketId);
 
         String status = ticket.getStatus();
         if (!"OPEN".equalsIgnoreCase(status) && !"ASSIGNED".equalsIgnoreCase(status) && !"PROCESSING".equalsIgnoreCase(status)) {
@@ -274,8 +310,7 @@ public class MaintenanceService {
 
     @Transactional
     public MaintenanceTicketResult updateTicket(Long ticketId, UpdateTicketCommand command) {
-        MaintenanceTicketEntity ticket = ticketRepository.findById(ticketId)
-                .orElseThrow(() -> BaseException.notFound("MaintenanceTicket", ticketId));
+        MaintenanceTicketEntity ticket = requireTicket(ticketId);
 
         String status = ticket.getStatus();
         if ("COMPLETED".equalsIgnoreCase(status) || "CANCELLED".equalsIgnoreCase(status)) {
@@ -307,6 +342,7 @@ public class MaintenanceService {
 
     @Transactional(readOnly = true)
     public PageResponse<MaintenanceTicketResult> listForManager(Long motelId, Pageable pageable) {
+        roomAccessGuard.requireMotel(motelId);
         Page<Room> rooms = roomRepository.findByMotelId(motelId, Pageable.unpaged());
         List<Long> roomIds = rooms.getContent().stream().map(Room::getId).collect(Collectors.toList());
 
@@ -334,9 +370,30 @@ public class MaintenanceService {
 
     @Transactional(readOnly = true)
     public MaintenanceTicketResult getTicketDetail(Long ticketId) {
-        MaintenanceTicketEntity ticket = ticketRepository.findById(ticketId)
-                .orElseThrow(() -> BaseException.notFound("MaintenanceTicket", ticketId));
+        MaintenanceTicketEntity ticket = requireTicket(ticketId);
         return toResult(ticket);
+    }
+
+    /**
+     * Residents reach only the tickets they reported, technicians only those assigned to them,
+     * managers those of rooms in their own workspace.
+     */
+    private MaintenanceTicketEntity requireTicket(Long ticketId) {
+        return requireAccess(ticketRepository.findById(ticketId)
+                .orElseThrow(() -> BaseException.notFound("MaintenanceTicket", ticketId)));
+    }
+
+    private MaintenanceTicketEntity requireAccess(MaintenanceTicketEntity ticket) {
+        String role = SecurityUtils.getCurrentRole();
+        if ("RESIDENT".equals(role) || "TECHNICIAN".equals(role)) {
+            UUID owner = "RESIDENT".equals(role) ? ticket.getReportedBy() : ticket.getAssignedTo();
+            if (!SecurityUtils.getCurrentUserId().equals(owner)) {
+                throw BaseException.notFound("MaintenanceTicket", ticket.getId());
+            }
+        } else {
+            roomAccessGuard.requireRoom(ticket.getRoomId());
+        }
+        return ticket;
     }
 
     private MaintenanceTicketResult toResult(MaintenanceTicketEntity ticket) {
@@ -373,6 +430,7 @@ public class MaintenanceService {
                 ticket.getCategory(), ticket.getDescription(),
                 Arrays.asList(ticket.getBeforeImages()),
                 ticket.getStatus(), ticket.getPriority(), detailResults,
-                ticket.getCreatedAt(), ticket.getUpdatedAt(), ticket.getCompletedAt());
+                ticket.getCreatedAt(), ticket.getUpdatedAt(), ticket.getCompletedAt(),
+                ticket.getPerformedAt() != null ? ticket.getPerformedAt() : ticket.getCreatedAt());
     }
 }

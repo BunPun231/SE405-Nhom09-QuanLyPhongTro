@@ -39,6 +39,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             try {
                 String token = authHeader.substring(7);
                 Claims claims = jwtTokenService.parse(token);
+                if (JwtTokenService.isRefreshToken(claims)) {
+                    throw new RuntimeException("Refresh token used as access token");
+                }
                 String role = claims.get("role", String.class);
                 String tenantId = claims.get("tenantId", String.class);
                 Integer tokenSessionVersion = claims.get("session_version", Integer.class);
@@ -70,7 +73,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             } catch (Exception ex) {
                 response.setStatus(HttpStatus.UNAUTHORIZED.value());
                 response.setContentType("application/json");
-                response.getWriter().write("{\"code\":\"MSG04\",\"message\":\"Invalid token or session expired\"}");
+                response.setCharacterEncoding("UTF-8");
+                response.getWriter().write("{\"code\":\"MSG04\",\"message\":\"Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.\"}");
                 return;
             }
         }

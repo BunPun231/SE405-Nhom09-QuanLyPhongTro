@@ -18,8 +18,10 @@ public class MeterReading {
     private MeterReadingStatus status;
     private UUID submittedBy;
     private UUID approvedBy;
+    private String rejectReason;
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
+    private OffsetDateTime performedAt;
 
     public MeterReading() {
     }
@@ -63,9 +65,13 @@ public class MeterReading {
     public void setSubmittedBy(UUID submittedBy) { this.submittedBy = submittedBy; }
     public UUID getApprovedBy() { return approvedBy; }
     public void setApprovedBy(UUID approvedBy) { this.approvedBy = approvedBy; }
+    public String getRejectReason() { return rejectReason; }
+    public void setRejectReason(String rejectReason) { this.rejectReason = rejectReason; }
     public OffsetDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(OffsetDateTime createdAt) { this.createdAt = createdAt; }
     public OffsetDateTime getUpdatedAt() { return updatedAt; }
     public void setUpdatedAt(OffsetDateTime updatedAt) { this.updatedAt = updatedAt; }
+    public OffsetDateTime getPerformedAt() { return performedAt; }
+    public void setPerformedAt(OffsetDateTime performedAt) { this.performedAt = performedAt; }
 }
 

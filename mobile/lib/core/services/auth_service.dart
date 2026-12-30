@@ -73,16 +73,21 @@ class OnboardingStatusResult {
 
 class AuthService {
   /// UC02: Login — POST /api/public/auth/login
-  static Future<AuthResponse> login(String identity, String password) async {
+  /// Có [roles] thì tài khoản khác vai trò bị từ chối trước khi lưu phiên.
+  static Future<AuthResponse> login(String identity, String password, {Set<String>? roles}) async {
     // Backend trả về { data: AuthResponse } — ApiClient tự extract 'data'
     final data = await ApiClient.post('/api/public/auth/login', body: {
       'identity': identity,
       'password': password,
     });
     final authRes = AuthResponse.fromJson(data as Map<String, dynamic>);
+    if (roles != null && !roles.contains(authRes.role.toUpperCase())) {
+      throw const ApiException('Chỉ tài khoản quản lý mới dùng được máy quét cổng.');
+    }
     // Lưu session (giống authStore.login)
     await ApiClient.setSession(
       accessToken: authRes.accessToken,
+      refreshToken: authRes.refreshToken,
       tenantId: authRes.tenantId,
       userId: authRes.userId,
     );
@@ -142,18 +147,6 @@ class AuthService {
       'newPassword': newPassword,
       'confirmPassword': confirmPassword,
     });
-  }
-
-  /// Refresh token — POST /api/public/auth/refresh
-  static Future<AuthResponse> refresh(String refreshToken) async {
-    final data = await ApiClient.post('/api/public/auth/refresh', body: {'refreshToken': refreshToken});
-    final authRes = AuthResponse.fromJson(data as Map<String, dynamic>);
-    await ApiClient.setSession(
-      accessToken: authRes.accessToken,
-      tenantId: authRes.tenantId,
-      userId: authRes.userId,
-    );
-    return authRes;
   }
 
   /// Get onboarding status — GET /api/v1/users/onboarding-status

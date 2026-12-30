@@ -10,6 +10,7 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -17,7 +18,9 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/maintenance")
@@ -39,8 +42,12 @@ public class MaintenanceController {
             @RequestParam(value = "category", required = false) String category,
             @RequestParam("description") String description,
             @RequestParam(value = "priority", required = false) String priority,
-            @RequestParam(value = "files", required = false) List<MultipartFile> files) {
-        CreateTicketCommand command = new CreateTicketCommand(roomId, category, description, priority, files);
+            @RequestParam(value = "files", required = false) List<MultipartFile> files,
+            @RequestParam(value = "clientRequestId", required = false) UUID clientRequestId,
+            @RequestParam(value = "performedAt", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime performedAt) {
+        CreateTicketCommand command = new CreateTicketCommand(
+                roomId, category, description, priority, files, clientRequestId, performedAt);
         MaintenanceTicketResult result = maintenanceService.createTicket(command);
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(result, "Ticket created successfully"));
     }
@@ -70,11 +77,15 @@ public class MaintenanceController {
             @RequestParam(value = "note", required = false) String note,
             @RequestParam(value = "usedDeviceId", required = false) Long usedDeviceId,
             @RequestParam(value = "usedQuantity", required = false) Integer usedQuantity,
-            @RequestParam(value = "files", required = false) List<MultipartFile> files) {
+            @RequestParam(value = "files", required = false) List<MultipartFile> files,
+            @RequestParam(value = "performedAt", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime performedAt,
+            @RequestParam(value = "clientRequestId", required = false) UUID clientRequestId) {
         List<UsedDeviceItem> usedDevices = usedDeviceId != null
                 ? List.of(new UsedDeviceItem(usedDeviceId, usedQuantity != null ? usedQuantity : 1, null))
                 : List.of();
-        CompleteTicketCommand command = new CompleteTicketCommand(usedDevices, note, files);
+        CompleteTicketCommand command = new CompleteTicketCommand(
+                usedDevices, note, files, performedAt, clientRequestId);
         MaintenanceTicketResult result = maintenanceService.completeTicket(ticketId, command);
         return ResponseEntity.ok(ApiResponse.ok(result, "Ticket completed successfully"));
     }

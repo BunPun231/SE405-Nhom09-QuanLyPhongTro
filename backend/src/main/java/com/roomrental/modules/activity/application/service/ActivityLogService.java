@@ -1,5 +1,6 @@
 package com.roomrental.modules.activity.application.service;
 
+import com.roomrental.common.exception.BaseException;
 import com.roomrental.modules.activity.application.dto.ActivityLogCreateCommand;
 import com.roomrental.modules.activity.application.dto.ActivityLogFilter;
 import com.roomrental.modules.activity.application.dto.ActivityLogResult;
@@ -44,7 +45,7 @@ public class ActivityLogService {
     public ActivityLogResult findById(Long id) {
         return activityLogRepository.findById(id)
                 .map(this::toResult)
-                .orElseThrow(() -> new RuntimeException("Activity log not found"));
+                .orElseThrow(() -> BaseException.notFound("ActivityLog", id));
     }
 
     private ActivityLogResult toResult(ActivityLog log) {

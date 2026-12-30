@@ -51,6 +51,20 @@ public class MaintenanceTicketEntity {
     @Column(name = "cancel_reason", columnDefinition = "TEXT")
     private String cancelReason;
 
+    // Mã do app sinh ra, để gửi lại cùng một yêu cầu không tạo thêm phiếu
+    @Column(name = "client_request_id")
+    private UUID clientRequestId;
+
+    // Giờ báo sự cố trên máy (null khi app không gửi)
+    @Column(name = "performed_at")
+    private OffsetDateTime performedAt;
+
+    @Column(name = "completion_request_id")
+    private UUID completionRequestId;
+
+    @Column(name = "completion_received_at")
+    private OffsetDateTime completionReceivedAt;
+
     public MaintenanceTicketEntity() {}
 
     public Long getId() { return id; }
@@ -93,4 +107,16 @@ public class MaintenanceTicketEntity {
 
     public String getCancelReason() { return cancelReason; }
     public void setCancelReason(String cancelReason) { this.cancelReason = cancelReason; }
+
+    public UUID getClientRequestId() { return clientRequestId; }
+    public void setClientRequestId(UUID clientRequestId) { this.clientRequestId = clientRequestId; }
+
+    public OffsetDateTime getPerformedAt() { return performedAt; }
+    public void setPerformedAt(OffsetDateTime performedAt) { this.performedAt = performedAt; }
+
+    public UUID getCompletionRequestId() { return completionRequestId; }
+    public void setCompletionRequestId(UUID completionRequestId) { this.completionRequestId = completionRequestId; }
+
+    public OffsetDateTime getCompletionReceivedAt() { return completionReceivedAt; }
+    public void setCompletionReceivedAt(OffsetDateTime completionReceivedAt) { this.completionReceivedAt = completionReceivedAt; }
 }

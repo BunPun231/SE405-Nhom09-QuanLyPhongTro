@@ -61,4 +61,12 @@ public class AuthController {
         AuthResult result = authService.refreshToken(body.refreshToken());
         return ResponseEntity.ok(ApiResponse.ok(result, "Token refreshed successfully"));
     }
+
+    /** Public because the access token may already have expired; the refresh token identifies the session. */
+    @PostMapping("/logout")
+    @Operation(summary = "End the session of this device")
+    public ResponseEntity<ApiResponse<Void>> logout(@Valid @RequestBody com.roomrental.modules.auth.interfaces.rest.dto.RefreshTokenRequest body) {
+        authService.logout(body.refreshToken());
+        return ResponseEntity.ok(ApiResponse.ok(null, "Logged out"));
+    }
 }
