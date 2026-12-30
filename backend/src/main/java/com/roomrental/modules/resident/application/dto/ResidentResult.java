@@ -1,5 +1,6 @@
 package com.roomrental.modules.resident.application.dto;
 
+import java.time.LocalDate;
 import java.util.UUID;
 
 /**
@@ -14,6 +15,10 @@ public record ResidentResult(
         String status,
         String idCardNumber,
         String idCardFrontUrl,
-        String idCardBackUrl
+        String idCardBackUrl,
+        String avatarUrl,
+        LocalDate dateOfBirth,
+        String gender,
+        String notes
 ) {
 }

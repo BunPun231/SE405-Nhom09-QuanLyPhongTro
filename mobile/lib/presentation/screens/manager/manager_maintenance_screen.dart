@@ -4,6 +4,7 @@ import '../../../core/services/maintenance_service.dart';
 import '../../../core/services/motel_service.dart';
 import '../../../core/services/technician_service.dart';
 import '../../widgets/maintenance_widgets.dart';
+import '../../widgets/online_only.dart';
 
 class ManagerMaintenanceScreen extends StatefulWidget {
   const ManagerMaintenanceScreen({Key? key}) : super(key: key);
@@ -312,17 +313,17 @@ class _ManagerMaintenanceScreenState extends State<ManagerMaintenanceScreen> {
           onTap: () => showMaintenanceTicketDetail(context, t),
           actions: [
             if (t.isOpen || t.isProcessing)
-              TextButton(
+              OnlineOnly(child: TextButton(
                 onPressed: () => _cancelTicket(t),
                 child: const Text('Hủy', style: TextStyle(color: AppColors.danger)),
-              ),
+              )),
             if (canAssign) ...[
               const SizedBox(width: 8),
-              ElevatedButton(
+              OnlineOnly(child: ElevatedButton(
                 onPressed: () => _showAssignSheet(t),
                 style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary),
                 child: Text(t.isAssigned ? 'Đổi Thợ' : 'Giao Thợ', style: const TextStyle(color: Colors.white, fontSize: 11)),
-              ),
+              )),
             ],
           ],
         );

@@ -21,5 +21,6 @@ public record MaintenanceTicketResult(
         List<MaintenanceDetailResult> details,
         OffsetDateTime createdAt,
         OffsetDateTime updatedAt,
-        OffsetDateTime completedAt
+        OffsetDateTime completedAt,
+        OffsetDateTime reportedAt
 ) {}

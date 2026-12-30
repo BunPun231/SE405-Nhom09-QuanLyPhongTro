@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/services/motel_service.dart';
+import '../../widgets/online_only.dart';
 
 class ManagerMotelsScreen extends StatefulWidget {
   const ManagerMotelsScreen({Key? key}) : super(key: key);
@@ -336,13 +337,13 @@ class _ManagerMotelsScreenState extends State<ManagerMotelsScreen> {
                 ? _buildEmptyState()
                 : _buildMotelList(),
       ),
-      floatingActionButton: FloatingActionButton.extended(
+      floatingActionButton: OnlineOnly(child: FloatingActionButton.extended(
         onPressed: () => _showMotelFormSheet(),
         backgroundColor: AppColors.primary,
         elevation: 2,
         icon: const Icon(Icons.add_rounded, color: Colors.white, size: 20),
         label: const Text('Thêm khu trọ', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
-      ),
+      )),
     );
   }
 
@@ -371,7 +372,7 @@ class _ManagerMotelsScreenState extends State<ManagerMotelsScreen> {
               style: TextStyle(fontSize: 13, color: AppColors.textSecondaryLight, height: 1.5),
             ),
             const SizedBox(height: 28),
-            ElevatedButton.icon(
+            OnlineOnly(child: ElevatedButton.icon(
               onPressed: () => _showMotelFormSheet(),
               icon: const Icon(Icons.add_rounded, size: 18),
               label: const Text('Thêm khu trọ', style: TextStyle(fontWeight: FontWeight.bold)),
@@ -382,7 +383,7 @@ class _ManagerMotelsScreenState extends State<ManagerMotelsScreen> {
                 elevation: 0,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
               ),
-            ),
+            )),
           ],
         ),
       ),
@@ -454,7 +455,7 @@ class _ManagerMotelsScreenState extends State<ManagerMotelsScreen> {
                       ),
                     ),
                     // Quick Action Menu (Sửa / Xóa)
-                    PopupMenuButton<String>(
+                    OnlineOnly(child: PopupMenuButton<String>(
                       icon: const Icon(Icons.more_vert_rounded, color: AppColors.textSecondaryLight, size: 20),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                       onSelected: (val) {
@@ -486,7 +487,7 @@ class _ManagerMotelsScreenState extends State<ManagerMotelsScreen> {
                           ),
                         ),
                       ],
-                    ),
+                    )),
                   ],
                 ),
                 const SizedBox(height: 14),

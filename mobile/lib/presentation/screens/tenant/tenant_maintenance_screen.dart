@@ -1,9 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/offline/offline_writes.dart';
+import '../../../core/offline/outbox.dart';
 import '../../../core/services/contract_service.dart';
 import '../../../core/services/maintenance_service.dart';
 import '../../widgets/maintenance_widgets.dart';
+import '../../widgets/outbox_list.dart';
+import '../../widgets/online_only.dart';
 
 class TenantMaintenanceScreen extends StatefulWidget {
   const TenantMaintenanceScreen({Key? key}) : super(key: key);
@@ -15,20 +21,33 @@ class TenantMaintenanceScreen extends StatefulWidget {
 class _TenantMaintenanceScreenState extends State<TenantMaintenanceScreen> {
   List<MaintenanceTicketResult> _tickets = [];
   ContractResult? _contract; // hợp đồng đang hiệu lực -> xác định phòng báo sự cố
+  String _roomLabel = ContractService.roomLabel(null);
   bool _isLoading = true;
   String? _error;
+
+  StreamSubscription<OutboxItem>? _sentSub;
 
   @override
   void initState() {
     super.initState();
     _load();
+    _sentSub = Outbox.sent.where((i) => i.kind == OfflineWrites.ticketKind).listen((_) => _load(quiet: true));
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _isLoading = true;
-      _error = null;
-    });
+  @override
+  void dispose() {
+    _sentSub?.cancel();
+    super.dispose();
+  }
+
+  /// [quiet]: tải lại sau khi gửi mục chờ, không che màn hình và không thay bằng lỗi.
+  Future<void> _load({bool quiet = false}) async {
+    if (!quiet) {
+      setState(() {
+        _isLoading = true;
+        _error = null;
+      });
+    }
     try {
       final results = await Future.wait([
         MaintenanceService.listMine(),
@@ -36,14 +55,20 @@ class _TenantMaintenanceScreenState extends State<TenantMaintenanceScreen> {
       ]);
       final page = results[0] as dynamic;
       final contracts = results[1] as List<ContractResult>;
+      // Danh sách hợp đồng chỉ có mã phòng; lấy chi tiết để hiện đúng số phòng.
+      final roomLabel = contracts.isEmpty
+          ? ContractService.roomLabel(null)
+          : await ContractService.roomLabelOf(contracts.first.id);
       if (!mounted) return;
       setState(() {
         _tickets = List<MaintenanceTicketResult>.from(page.content);
         _contract = contracts.isNotEmpty ? contracts.first : null;
+        _roomLabel = roomLabel;
+        _error = null;
         _isLoading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || quiet) return;
       setState(() {
         _error = e.toString().replaceFirst('Exception: ', '');
         _isLoading = false;
@@ -105,6 +130,7 @@ class _TenantMaintenanceScreenState extends State<TenantMaintenanceScreen> {
                     children: [
                       const Text('Danh Sách Sự Cố Đã Báo', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                       const SizedBox(height: 12),
+                      const OutboxList(kind: OfflineWrites.ticketKind),
                       if (_tickets.isEmpty)
                         Padding(
                           padding: const EdgeInsets.only(top: 60),
@@ -122,10 +148,10 @@ class _TenantMaintenanceScreenState extends State<TenantMaintenanceScreen> {
                             onTap: () => showMaintenanceTicketDetail(context, t),
                             actions: [
                               if (t.isOpen)
-                                OutlinedButton(
+                                OnlineOnly(child: OutlinedButton(
                                   onPressed: () => _cancelTicket(t),
                                   child: const Text('Hủy phiếu'),
-                                ),
+                                )),
                             ],
                           )),
                       const SizedBox(height: 80),
@@ -157,7 +183,7 @@ class _TenantMaintenanceScreenState extends State<TenantMaintenanceScreen> {
               children: [
                 const Text('Báo Cáo Sự Cố Mới', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 4),
-                Text('Phòng #${_contract!.roomId}', style: const TextStyle(fontSize: 12, color: AppColors.textSecondaryLight)),
+                Text(_roomLabel, style: const TextStyle(fontSize: 12, color: AppColors.textSecondaryLight)),
                 const SizedBox(height: 12),
                 MaintenanceErrorBanner(error),
                 DropdownButtonFormField<String>(
@@ -201,7 +227,7 @@ class _TenantMaintenanceScreenState extends State<TenantMaintenanceScreen> {
                             error = null;
                           });
                           try {
-                            await MaintenanceService.createTicket(
+                            final sent = await OfflineWrites.createTicket(
                               roomId: _contract!.roomId,
                               description: descController.text.trim(),
                               category: category,
@@ -209,6 +235,11 @@ class _TenantMaintenanceScreenState extends State<TenantMaintenanceScreen> {
                               photos: photos,
                             );
                             if (sheetContext.mounted) Navigator.pop(sheetContext);
+                            if (!mounted) return;
+                            if (sent == null) {
+                              _toast('Chưa có mạng. Đã lưu trên máy, sẽ tự gửi khi có mạng.');
+                              return;
+                            }
                             _toast('Đã gửi báo cáo sự cố tới Quản lý');
                             _load();
                           } catch (e) {

@@ -3,6 +3,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../widgets/account_widgets.dart';
 import '../../../core/services/auth_service.dart';
+import '../../../core/utils/error_text.dart';
+import '../../widgets/online_only.dart';
 
 class ManagerProfileScreen extends StatefulWidget {
   final VoidCallback? onLogout;
@@ -155,7 +157,7 @@ class _ManagerProfileScreenState extends State<ManagerProfileScreen> {
                     const SizedBox(width: 12),
                     Expanded(
                       flex: 2,
-                      child: ElevatedButton(
+                      child: OnlineOnly(child: ElevatedButton(
                         onPressed: isLoading ? null : () async {
                           if (oldPwdCtrl.text.isEmpty || newPwdCtrl.text.isEmpty || confirmPwdCtrl.text.isEmpty) {
                             setSheetState(() => errorMsg = 'Vui lòng điền đầy đủ thông tin');
@@ -188,7 +190,7 @@ class _ManagerProfileScreenState extends State<ManagerProfileScreen> {
                           } catch (e) {
                             setSheetState(() {
                               isLoading = false;
-                              errorMsg = e.toString().replaceAll('Exception: ', '');
+                              errorMsg = errorText(e);
                             });
                           }
                         },
@@ -201,7 +203,7 @@ class _ManagerProfileScreenState extends State<ManagerProfileScreen> {
                         child: isLoading
                             ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
                             : const Text('Xác nhận', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
-                      ),
+                      )),
                     ),
                   ],
                 ),
@@ -280,8 +282,12 @@ class _ManagerProfileScreenState extends State<ManagerProfileScreen> {
                   child: ElevatedButton(
                     onPressed: () async {
                       Navigator.pop(ctx);
-                      await AuthService.logout();
-                      widget.onLogout?.call();
+                      // Màn chính đăng xuất (và hỏi trước nếu còn mục chưa gửi).
+                      if (widget.onLogout != null) {
+                        widget.onLogout!();
+                      } else {
+                        await AuthService.logout();
+                      }
                     },
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.danger,

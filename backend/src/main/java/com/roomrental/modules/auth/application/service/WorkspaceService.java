@@ -59,7 +59,7 @@ public class WorkspaceService {
             tenant.setWorkspaceConfig(jsonConfig);
             tenantRepository.save(tenant);
         } catch (Exception e) {
-            throw new BaseException(HttpStatus.BAD_REQUEST, "INVALID_CONFIG", "Failed to process workspace configuration");
+            throw new BaseException(HttpStatus.BAD_REQUEST, "INVALID_CONFIG", "Không xử lý được cấu hình tài khoản. Vui lòng thử lại.");
         }
 
 

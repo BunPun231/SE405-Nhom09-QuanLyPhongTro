@@ -7,6 +7,7 @@ import '../../../core/models/app_models.dart';
 import '../../../core/services/auth_service.dart';
 import 'register_screen.dart';
 import 'forgot_password_screen.dart';
+import '../../../core/utils/error_text.dart';
 
 class LoginScreen extends StatefulWidget {
   final void Function(UserRole role, String userName)? onLoginSuccess;
@@ -90,13 +91,9 @@ class _LoginScreenState extends State<LoginScreen> {
       }
     } catch (e) {
       if (mounted) {
-        final raw = e.toString().replaceFirst('Exception: ', '');
+        final raw = errorText(e);
         setState(() {
-          _errorMessage = raw.contains('SocketException') || raw.contains('Connection refused')
-              ? 'Không thể kết nối đến máy chủ. Vui lòng kiểm tra backend đang chạy.'
-              : raw.contains('unmounted') || raw.contains('defunct')
-                  ? 'Đã xảy ra lỗi. Vui lòng thử lại.'
-                  : raw;
+          _errorMessage = raw.contains('unmounted') || raw.contains('defunct') ? 'Đã xảy ra lỗi. Vui lòng thử lại.' : raw;
         });
       }
     } finally {

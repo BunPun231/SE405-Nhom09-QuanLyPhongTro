@@ -124,7 +124,7 @@ class RoomServiceTest {
         assertThatThrownBy(() -> roomService.create(1L,
                 new RoomCreateCommand("601", 6, null, BigDecimal.valueOf(3000000), null)))
                 .isInstanceOf(BaseException.class)
-                .hasMessageContaining("vượt quá");
+                .hasMessageContaining("vượt quá số tầng");
     }
 
     @Test
@@ -139,6 +139,6 @@ class RoomServiceTest {
 
         assertThatThrownBy(() -> roomService.delete(1L, 1L))
                 .isInstanceOf(BaseException.class)
-                .hasMessageContaining("Trống");
+                .hasMessageContaining("phòng đang Trống");
     }
 }

@@ -1,11 +1,13 @@
 package com.roomrental.modules.finance.infrastructure.adapter;
 
+import com.roomrental.common.event.DashboardDataChangedEvent;
 import com.roomrental.modules.finance.domain.model.MeterReading;
 import com.roomrental.modules.finance.domain.repository.MeterReadingRepository;
 import com.roomrental.modules.finance.infrastructure.mapper.MeterReadingMapper;
 import com.roomrental.modules.finance.infrastructure.persistence.MeterReadingEntity;
 import com.roomrental.modules.finance.infrastructure.persistence.MeterReadingJpaRepository;
 import com.roomrental.modules.finance.domain.model.MeterReading.MeterReadingStatus;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Component;
@@ -21,10 +23,13 @@ public class MeterReadingRepositoryAdapter implements MeterReadingRepository {
 
     private final MeterReadingJpaRepository jpaRepository;
     private final MeterReadingMapper mapper;
+    private final ApplicationEventPublisher eventPublisher;
 
-    public MeterReadingRepositoryAdapter(MeterReadingJpaRepository jpaRepository, MeterReadingMapper mapper) {
+    public MeterReadingRepositoryAdapter(MeterReadingJpaRepository jpaRepository, MeterReadingMapper mapper,
+            ApplicationEventPublisher eventPublisher) {
         this.jpaRepository = jpaRepository;
         this.mapper = mapper;
+        this.eventPublisher = eventPublisher;
     }
 
     @Override
@@ -36,7 +41,9 @@ public class MeterReadingRepositoryAdapter implements MeterReadingRepository {
         if (entity.getApprovedBy() == null && reading.getApprovedBy() != null) {
             entity.setApprovedBy(reading.getApprovedBy());
         }
-        return mapper.toDomain(jpaRepository.save(entity));
+        MeterReadingEntity saved = jpaRepository.save(entity);
+        eventPublisher.publishEvent(new DashboardDataChangedEvent(saved.getTenantId()));
+        return mapper.toDomain(saved);
     }
 
     @Override
@@ -52,7 +59,10 @@ public class MeterReadingRepositoryAdapter implements MeterReadingRepository {
             }
             entities.add(entity);
         }
-        return jpaRepository.saveAll(entities).stream()
+        List<MeterReadingEntity> saved = jpaRepository.saveAll(entities);
+        saved.stream().map(MeterReadingEntity::getTenantId).distinct()
+                .forEach(tenantId -> eventPublisher.publishEvent(new DashboardDataChangedEvent(tenantId)));
+        return saved.stream()
                 .map(mapper::toDomain).collect(Collectors.toList());
     }
 

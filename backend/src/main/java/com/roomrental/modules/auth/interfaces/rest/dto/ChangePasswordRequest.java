@@ -4,13 +4,13 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
 public record ChangePasswordRequest(
-    @NotBlank(message = "Old password is required")
+    @NotBlank(message = "Vui lòng nhập mật khẩu hiện tại")
     String oldPassword,
 
-    @NotBlank(message = "New password is required")
-    @Size(min = 8, message = "New password must be at least 8 characters long")
+    @NotBlank(message = "Vui lòng nhập mật khẩu mới")
+    @Size(min = 8, message = "Mật khẩu mới phải có ít nhất 8 ký tự")
     String newPassword,
 
-    @NotBlank(message = "Confirm password is required")
+    @NotBlank(message = "Vui lòng nhập lại mật khẩu mới")
     String confirmPassword
 ) {}

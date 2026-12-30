@@ -4,6 +4,7 @@ import '../../../core/services/contract_service.dart';
 import '../../../core/services/invoice_service.dart';
 import '../../widgets/viet_qr_payment_sheet.dart';
 import '../../widgets/invoice_detail_sheet.dart';
+import '../../widgets/online_only.dart';
 
 class TenantHomeScreen extends StatefulWidget {
   final Function(int) onNavigateTab;
@@ -16,8 +17,12 @@ class TenantHomeScreen extends StatefulWidget {
 
 class _TenantHomeScreenState extends State<TenantHomeScreen> {
   ContractResult? _contract;
+  ContractDetailResult? _contractDetail;
   InvoiceResult? _unpaidInvoice;
   bool _isLoading = true;
+
+  /// Không tải được thì không được báo "không có hóa đơn nào".
+  bool _invoicesFailed = false;
 
   @override
   void initState() {
@@ -28,11 +33,17 @@ class _TenantHomeScreenState extends State<TenantHomeScreen> {
   Future<void> _loadTenantDashboard() async {
     setState(() => _isLoading = true);
     ContractResult? contract;
+    ContractDetailResult? detail;
     InvoiceResult? unpaidInvoice;
+    var invoicesFailed = false;
     try {
       final contracts = await ContractService.listMine();
       if (contracts.isNotEmpty) {
         contract = contracts.first;
+        // Danh sách hợp đồng chỉ có mã phòng; lấy chi tiết để hiện đúng tên phòng.
+        detail = await ContractService.getDetail(contract.id)
+            .then<ContractDetailResult?>((d) => d)
+            .catchError((_) => null);
       }
     } catch (e) {
       print('Error loading tenant home contracts: $e');
@@ -47,10 +58,13 @@ class _TenantHomeScreenState extends State<TenantHomeScreen> {
         }
       }
     } catch (e) {
+      invoicesFailed = true;
       print('Error loading tenant home invoices: $e');
     }
     _contract = contract;
+    _contractDetail = detail;
     _unpaidInvoice = unpaidInvoice;
+    _invoicesFailed = invoicesFailed;
     if (mounted) setState(() => _isLoading = false);
   }
 
@@ -119,11 +133,17 @@ class _TenantHomeScreenState extends State<TenantHomeScreen> {
                         ),
                         const SizedBox(height: 12),
                         Text(
-                          _contract != null ? 'Phòng #${_contract!.roomId}' : 'Chưa xếp phòng',
+                          _contract == null
+                              ? 'Chưa xếp phòng'
+                              : (_contractDetail?.roomNumber?.isNotEmpty ?? false)
+                                  ? 'Phòng ${_contractDetail!.roomNumber}'
+                                  : 'Phòng của bạn',
                           style: const TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.bold),
                         ),
                         Text(
-                          'Mã HĐ: ${_contract?.contractCode ?? 'N/A'}',
+                          _contract == null
+                              ? 'Chưa có hợp đồng'
+                              : 'Mã HĐ: ${_contract!.displayCode}${_contractDetail?.motelName != null ? ' · ${_contractDetail!.motelName}' : ''}',
                           style: const TextStyle(color: Color(0xCCFFFFFF), fontSize: 12),
                         ),
                         const SizedBox(height: 16),
@@ -240,7 +260,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen> {
                               ),
                               const SizedBox(width: 8),
                               Expanded(
-                                child: ElevatedButton.icon(
+                                child: OnlineOnly(child: ElevatedButton.icon(
                                   onPressed: () {
                                     VietQrPaymentSheet.show(
                                       context,
@@ -257,12 +277,23 @@ class _TenantHomeScreenState extends State<TenantHomeScreen> {
                                   ),
                                   icon: const Icon(Icons.qr_code_2_rounded, size: 18),
                                   label: const Text('Thanh Toán VietQR ➜', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                                ),
+                                )),
                               ),
                             ],
                           ),
                         ],
                       ),
+                    )
+                  else if (_invoicesFailed)
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFF4E5),
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: const Text('Chưa tải được hóa đơn. Kéo xuống để thử lại khi có mạng.',
+                          style: TextStyle(fontSize: 13, color: Color(0xFFB45309), fontWeight: FontWeight.w600)),
                     )
                   else
                     Container(

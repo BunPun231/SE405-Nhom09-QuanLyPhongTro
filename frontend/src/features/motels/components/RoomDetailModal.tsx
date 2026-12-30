@@ -118,7 +118,7 @@ export function RoomDetailModal({ isOpen, onClose, room, onSuccess }: RoomDetail
               onChange={(e) => handleUpdateStatus(e.target.value)}
               disabled={room.status === 'RENTED'}
             >
-              <option value="AVAILABLE">Trống</option>
+              <option value="EMPTY">Trống</option>
               <option value="RENTED" disabled>Đang thuê</option>
               <option value="DEPOSITED">Đặt cọc</option>
               <option value="REPAIRING">Sửa chữa</option>

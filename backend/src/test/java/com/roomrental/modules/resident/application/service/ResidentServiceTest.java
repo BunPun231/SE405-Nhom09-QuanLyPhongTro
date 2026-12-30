@@ -17,6 +17,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.util.List;
@@ -48,6 +51,8 @@ class ResidentServiceTest {
     void setUp() {
         tenantId = UUID.randomUUID();
         TenantContext.setCurrentTenantId(tenantId.toString());
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                UUID.randomUUID().toString(), null, List.of(new SimpleGrantedAuthority("ROLE_MANAGER"))));
 
         user = new UserEntity();
         user.setId(UUID.randomUUID());
@@ -66,6 +71,7 @@ class ResidentServiceTest {
     @AfterEach
     void tearDown() {
         TenantContext.clear();
+        SecurityContextHolder.clearContext();
     }
 
     @Test
@@ -101,7 +107,7 @@ class ResidentServiceTest {
         String newFront = "data:image/jpeg;base64,TkVX";
 
         var result = residentService.update(new ResidentUpdateCommand(
-                user.getId(), null, null, null, newFront, null));
+                user.getId(), null, null, null, newFront, null, null, null, null, null, null));
 
         assertThat(result.idCardFrontUrl()).isEqualTo(newFront);
         assertThat(result.idCardBackUrl()).isEqualTo(BACK);

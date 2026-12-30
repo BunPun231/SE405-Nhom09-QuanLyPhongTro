@@ -46,7 +46,7 @@ public class PriceChangeStrategy implements ContractAdjustmentStrategy {
     public Long process(Contract contract, ContractAdjustmentRequest request) {
         LocalDate effectiveDate = request.effectiveDate();
         if (effectiveDate == null) {
-            throw BaseException.badRequest("Ngày hiệu lực là bắt buộc");
+            throw BaseException.badRequest("Vui lòng chọn ngày hiệu lực");
         }
         BigDecimal newRentPrice = request.newRentPrice();
         if (newRentPrice == null || newRentPrice.compareTo(BigDecimal.ZERO) <= 0) {
@@ -86,7 +86,7 @@ public class PriceChangeStrategy implements ContractAdjustmentStrategy {
                     continue;
                 }
                 if (invoiceReadRepository.existsPaidInvoiceCovering(active.getId(), effectiveDate)) {
-                    throw BaseException.badRequest("Ngày hiệu lực trùng với kỳ hóa đơn đã thanh toán của hợp đồng " + active.getId());
+                    throw BaseException.badRequest("Ngày hiệu lực trùng với kỳ hóa đơn đã thanh toán của hợp đồng HĐ-" + active.getId());
                 }
 
                 ContractAppendix bulkAppendix = new ContractAppendix();

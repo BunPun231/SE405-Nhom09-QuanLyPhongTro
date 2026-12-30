@@ -4,6 +4,7 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/services/device_service.dart';
 import '../../../core/services/motel_service.dart';
 import '../../widgets/maintenance_widgets.dart';
+import '../../widgets/online_only.dart';
 
 /// Kho thiết bị (UC40–48): danh sách theo khu trọ, thêm/sửa/xóa, nhập kho, gán/thu hồi phòng,
 /// gửi sửa, thanh lý và lịch sử biến động.
@@ -411,7 +412,7 @@ class _ManagerDevicesScreenState extends State<ManagerDevicesScreen> {
     Widget action(IconData icon, String label, Color color, VoidCallback? onTap) {
       return SizedBox(
         width: (MediaQuery.of(context).size.width - 40 - 10) / 2,
-        child: OutlinedButton.icon(
+        child: OnlineOnly(child: OutlinedButton.icon(
           onPressed: onTap == null
               ? null
               : () {
@@ -426,7 +427,7 @@ class _ManagerDevicesScreenState extends State<ManagerDevicesScreen> {
             padding: const EdgeInsets.symmetric(vertical: 12),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           ),
-        ),
+        )),
       );
     }
 
@@ -571,12 +572,12 @@ class _ManagerDevicesScreenState extends State<ManagerDevicesScreen> {
     return Scaffold(
       floatingActionButton: _motel == null
           ? null
-          : FloatingActionButton.extended(
+          : OnlineOnly(child: FloatingActionButton.extended(
               onPressed: () => _showFormSheet(),
               backgroundColor: AppColors.primary,
               icon: const Icon(Icons.add_rounded, color: Colors.white),
               label: const Text('Thêm thiết bị', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-            ),
+            )),
       body: RefreshIndicator(
         onRefresh: () => _motel == null ? _loadMotels() : _loadDevices(showLoading: false),
         child: _isLoading
