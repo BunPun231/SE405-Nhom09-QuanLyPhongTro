@@ -105,10 +105,16 @@ class OfflinePrefetch {
       await step(() => DeviceService.list(m.id));
     }
 
+    // manager_contracts_screen (nhiều khu: mặc định xem tất cả)
+    if ((motels?.content.length ?? 0) > 1) await step(ContractService.listAll);
+
     // manager_invoices_screen (mặc định: mọi khu, mọi trạng thái, mọi kỳ)
     await step(() => InvoiceService.list(status: '', page: 0, size: InvoiceService.pageSize));
     // manager_tenants_screen
-    await step(() => ResidentService.search());
+    await step(() async {
+      final residents = await ResidentService.search();
+      await InvoiceService.getResidentBalances(residents.content.map((r) => r.userId).toList());
+    });
     // manager_contracts_screen: tải mọi trang khách thuê (tối đa 10) để lấy tên.
     var page = 0;
     var totalPages = 1;

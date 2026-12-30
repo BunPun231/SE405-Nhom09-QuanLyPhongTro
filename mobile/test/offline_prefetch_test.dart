@@ -77,6 +77,7 @@ Object? _bodyFor(String path) {
   if (path == '/api/contracts/resident/u1') return [_contract];
   if (path == '/api/contracts/7/detail') return _contract;
   if (path == '/api/v1/invoices' || path == '/api/v1/invoices/me') return _page([_invoice]);
+  if (path == '/api/v1/invoices/balances') return {'u1': 250000};
   if (path == '/api/residents/search') return _page([_resident]);
   if (path == '/api/residents') return _page([_resident], totalPages: 2);
   if (path == '/api/v1/meter-readings') return <Object>[];
@@ -404,7 +405,7 @@ void main() {
       await check(tester,
           role: UserRole.manager,
           screen: const ManagerTenantsScreen(),
-          paths: {'/api/residents/search'},
+          paths: {'/api/residents/search', '/api/v1/invoices/balances'},
           shows: find.textContaining(_name));
     });
 

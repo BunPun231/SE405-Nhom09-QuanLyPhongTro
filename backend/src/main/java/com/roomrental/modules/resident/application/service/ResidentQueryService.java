@@ -1,6 +1,7 @@
 package com.roomrental.modules.resident.application.service;
 
 import com.roomrental.common.dto.PageResponse;
+import com.roomrental.common.security.AesCryptoConverter;
 import com.roomrental.common.util.SecurityUtils;
 import com.roomrental.modules.resident.application.dto.ResidentResult;
 import com.roomrental.modules.resident.application.dto.ResidentViews;
@@ -17,6 +18,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -89,13 +91,18 @@ public class ResidentQueryService {
             """;
 
     private static final String SUMMARY_FILTER = """
-            WHERE (:q = '' OR LOWER(t.full_name) LIKE :qLike OR t.phone LIKE :qPhone)
+            WHERE (:q = '' OR LOWER(t.full_name) LIKE :qLike OR t.phone LIKE :qPhone
+                   OR LOWER(t.email) LIKE :qLike OR t.id IN (:idCardUids))
               AND (:status = 'ALL'
                    OR (:status = 'INACTIVE' AND t.account_status = 'INACTIVE')
                    OR (:status = 'DEBT' AND t.debt_amount > 0)
                    OR (:status = 'PENDING' AND t.residency_status IN ('PENDING', 'NO_CONTRACT'))
                    OR (:status IN ('LIVING', 'FORMER') AND t.residency_status = :status))
             """;
+
+    private static final AesCryptoConverter ID_CARD_CRYPTO = new AesCryptoConverter();
+    private static final int MIN_ID_CARD_QUERY = 3;
+    private static final UUID NO_MATCH = new UUID(0L, 0L);
 
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -113,6 +120,7 @@ public class ResidentQueryService {
         int safePage = Math.max(0, page);
         String normalizedStatus = normalizeFilter(status);
         MapSqlParameterSource params = searchParams(tenantId, q)
+                .addValue("idCardUids", findByIdCard(tenantId, q))
                 .addValue("status", normalizedStatus)
                 .addValue("limit", safeSize)
                 .addValue("offset", safePage * safeSize);
@@ -419,13 +427,46 @@ public class ResidentQueryService {
         String query = q == null ? "" : q.trim();
         String lower = query.toLowerCase(Locale.ROOT)
                 .replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
-        String phone = query.replaceAll("[^0-9]", "");
+        String phone = digitsOf(query);
         return new MapSqlParameterSource()
                 .addValue("tenantId", tenantId)
                 .addValue("q", query)
                 .addValue("qLike", "%" + lower + "%")
-                // Phone: prefix match (BR50.6); a non-numeric query never matches phones.
-                .addValue("qPhone", phone.isEmpty() ? "#no-phone#" : phone + "%");
+                // A query that is not a number never matches phones.
+                .addValue("qPhone", phone.isEmpty() ? "#no-phone#" : "%" + phone + "%");
+    }
+
+    /** Digits of a query typed as a number (phone / ID card), or "" when it contains anything else. */
+    static String digitsOf(String q) {
+        String query = q == null ? "" : q.trim();
+        return query.matches("[0-9 .+-]+") ? query.replaceAll("[^0-9]", "") : "";
+    }
+
+    /** ID card numbers are encrypted at rest, so they are decrypted here instead of matched in SQL. */
+    private List<UUID> findByIdCard(UUID tenantId, String q) {
+        List<UUID> matched = new ArrayList<>();
+        matched.add(NO_MATCH); // an empty IN () is invalid SQL
+        String digits = digitsOf(q);
+        if (digits.length() < MIN_ID_CARD_QUERY) return matched;
+        jdbc.query("""
+                SELECT p.user_id, p.id_card_number
+                FROM resident_profiles p JOIN users u ON u.id = p.user_id
+                WHERE u.tenant_id = :tenantId AND u.role = 'RESIDENT'
+                """, new MapSqlParameterSource("tenantId", tenantId), rs -> {
+            String idCard = decryptIdCard(rs.getString("id_card_number"));
+            if (idCard != null && idCard.contains(digits)) {
+                matched.add(rs.getObject("user_id", UUID.class));
+            }
+        });
+        return matched;
+    }
+
+    private static String decryptIdCard(String stored) {
+        try {
+            return ID_CARD_CRYPTO.convertToEntityAttribute(stored);
+        } catch (RuntimeException e) {
+            return null; // one unreadable row must not break the whole search
+        }
     }
 
     static String normalizeFilter(String status) {

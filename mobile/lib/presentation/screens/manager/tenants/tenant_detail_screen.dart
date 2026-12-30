@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/face_recognition_service.dart';
+import '../../../../core/services/invoice_service.dart';
 import '../../../../core/services/resident_service.dart';
 import '../../tenant/face_register_screen.dart';
 import 'tenant_form_screen.dart';
@@ -29,6 +30,9 @@ class TenantDetailScreen extends StatefulWidget {
 
 class _TenantDetailScreenState extends State<TenantDetailScreen> {
   ResidentOverview? _data;
+
+  /// Số dư tài khoản; null khi chưa tải được.
+  double? _balance;
   String? _error;
   bool _loading = true;
   bool _changed = false;
@@ -50,11 +54,21 @@ class _TenantDetailScreenState extends State<TenantDetailScreen> {
       final d = await ResidentService.overview(widget.residentId);
       if (!mounted) return;
       setState(() => _data = d);
+      _loadBalance();
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = tenantErrorText(e));
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _loadBalance() async {
+    try {
+      final value = await InvoiceService.getResidentBalance(widget.residentId);
+      if (mounted) setState(() => _balance = value);
+    } catch (e) {
+      debugPrint('Không tải được số dư khách: $e');
     }
   }
 
@@ -316,6 +330,10 @@ class _TenantDetailScreenState extends State<TenantDetailScreen> {
           const SizedBox(height: 12),
           _debtCard(d),
           const SizedBox(height: 12),
+          if (_balance != null) ...[
+            _balanceCard(_balance!),
+            const SizedBox(height: 12),
+          ],
           TenantCard(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: Column(
@@ -364,7 +382,7 @@ class _TenantDetailScreenState extends State<TenantDetailScreen> {
             OnlineOnly(child: ElevatedButton.icon(
               onPressed: _edit,
               icon: const Icon(Icons.edit_outlined),
-              label: const Text('Sửa thông tin liên hệ'),
+              label: const Text('Sửa hồ sơ'),
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.primary,
                 foregroundColor: Colors.white,
@@ -399,6 +417,31 @@ class _TenantDetailScreenState extends State<TenantDetailScreen> {
             const SizedBox(height: 20),
             _deactivateSection(d),
           ],
+        ],
+      ),
+    );
+  }
+
+  Widget _balanceCard(double balance) {
+    return TenantCard(
+      child: Row(
+        children: [
+          Icon(Icons.account_balance_wallet_outlined, color: TenantTone.green.fg, size: 24),
+          const SizedBox(width: 12),
+          const Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Số dư tài khoản',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF1E293B))),
+                Text('Tự động khấu trừ vào hóa đơn kế tiếp',
+                    style: TextStyle(fontSize: 13, color: AppColors.textSecondaryLight)),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(TenantFormat.money(balance),
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: TenantTone.green.fg)),
         ],
       ),
     );

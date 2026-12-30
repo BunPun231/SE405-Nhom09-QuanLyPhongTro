@@ -10,6 +10,7 @@ import 'package:image/image.dart' as img;
 import 'package:room_rental_mobile/core/ocr/cccd_qr_service.dart';
 import 'package:room_rental_mobile/core/utils/media_helper.dart';
 import 'package:room_rental_mobile/presentation/screens/manager/tenants/tenant_form_screen.dart';
+import 'package:room_rental_mobile/presentation/screens/tenant/meter/meter_room_sheet.dart';
 import 'package:room_rental_mobile/presentation/screens/tenant/meter/meter_submit_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -125,6 +126,41 @@ void main() {
       expect(find.text('Chưa có ảnh đồng hồ'), findsOneWidget);
       expect(submitButton(tester).onPressed, isNull);
     }, () => client);
+  });
+
+  testWidgets('ghi cả phòng: quét một dịch vụ thì điền số và ảnh, lưu gửi kèm ảnh', (tester) async {
+    bigView(tester);
+    await http.runWithClient(() async {
+      await tester.pumpWidget(const MaterialApp(
+        home: Scaffold(
+          body: MeterRoomSheet(
+            roomId: 1,
+            roomLabel: '101',
+            monthKey: '2026-12',
+            isManager: true,
+            items: [
+              MeterRoomItem(serviceId: 5, serviceName: 'Điện', oldReading: 100),
+              MeterRoomItem(serviceId: 6, serviceName: 'Nước', oldReading: 10),
+            ],
+          ),
+        ),
+      ));
+      await pickPhoto(tester, find.byTooltip('Chụp đồng hồ (OCR)').first);
+      await pumpUntil(tester, find.text('Chỉ số đọc được'));
+      await tester.enterText(find.widgetWithText(TextField, 'Chỉ số đọc được'), '150');
+      await tester.pump();
+      await tester.tap(find.text('Xác nhận'));
+      await tester.pump(const Duration(milliseconds: 400));
+      await pumpUntil(tester, find.text('Đổi ảnh'));
+      expect(find.text('150'), findsOneWidget);
+      await tester.tap(find.text('Lưu tất cả'));
+      await pumpUntil(tester, find.byType(MaterialApp));
+    }, () => client);
+    final sent = requests.where((r) => r.method == 'POST').toList();
+    expect(sent.where((r) => r.url.path.contains('ocr')), isEmpty);
+    final body = jsonDecode(sent.first.body) as Map;
+    expect((body['serviceId'], body['newReading'], body['mimeType']), (5, 150, 'image/jpeg'));
+    expect(body['base64Image'], isNotEmpty);
   });
 
   Future<void> openForm(WidgetTester tester, Future<CccdQrResult> Function(String) read) async {

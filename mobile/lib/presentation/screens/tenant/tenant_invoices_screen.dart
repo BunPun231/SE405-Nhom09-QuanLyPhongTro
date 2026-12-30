@@ -284,7 +284,7 @@ class _TenantInvoicesScreenState extends State<TenantInvoicesScreen> {
                               style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: InvoiceTones.heading)),
                           const SizedBox(height: 2),
                           Text(
-                            '${inv.roomLabel} · #${inv.id}'
+                            '${inv.roomLabel} · #${inv.id}${inv.isSettlement ? ' · Tất toán' : ''}'
                             '${inv.dueDate != null ? ' · Hạn ${formatDateVi(inv.dueDate)}' : ''}',
                             style: const TextStyle(fontSize: 12, color: InvoiceTones.muted),
                           ),

@@ -11,6 +11,7 @@ import '../../../core/services/motel_service.dart';
 import '../../../core/services/service_service.dart';
 import '../../widgets/outbox_list.dart';
 import 'meter/meter_history_view.dart';
+import 'meter/meter_room_sheet.dart';
 import 'meter/meter_submit_screen.dart';
 import 'meter/meter_widgets.dart';
 
@@ -157,6 +158,28 @@ class _TenantUtilityReadingScreenState extends State<TenantUtilityReadingScreen>
     _reloadReadings();
   }
 
+  /// Gửi mọi dịch vụ của phòng trong một lần.
+  Future<void> _openRoomSheet() async {
+    final saved = await showMeterRoomSheet(
+      context,
+      roomId: _roomId!,
+      roomLabel: _roomLabel,
+      monthKey: _monthKey,
+      isManager: false,
+      items: [
+        for (final s in _services)
+          MeterRoomItem(
+            serviceId: s.id,
+            serviceName: s.name,
+            unit: s.unit,
+            oldReading: _oldFor(s.id) ?? _currentFor(s.id)?.oldReading,
+            reading: _currentFor(s.id),
+          ),
+      ],
+    );
+    if (saved && mounted) _reloadReadings();
+  }
+
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
@@ -253,6 +276,20 @@ class _TenantUtilityReadingScreenState extends State<TenantUtilityReadingScreen>
           const OutboxList(kind: OfflineWrites.meterKind),
           MeterNotice.info('Chụp ảnh mặt đồng hồ, hệ thống sẽ đọc số giúp bạn. Bạn luôn kiểm tra và sửa được trước khi gửi.'),
           const SizedBox(height: 12),
+          if (_services.length > 1 && _services.any((s) => !(_currentFor(s.id)?.isApproved ?? false))) ...[
+            OutlinedButton.icon(
+              onPressed: _openRoomSheet,
+              icon: const Icon(Icons.playlist_add_check_rounded, size: 20),
+              label: const Text('Báo tất cả chỉ số một lần'),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(double.infinity, 48),
+                foregroundColor: AppColors.primary,
+                side: const BorderSide(color: AppColors.primary),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
           ..._services.map((s) => _buildServiceCard(s, _currentFor(s.id))),
         ],
       ),

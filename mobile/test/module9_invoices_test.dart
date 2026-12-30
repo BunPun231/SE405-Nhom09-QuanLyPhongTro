@@ -92,6 +92,8 @@ void main() {
       expect(inv.remainingAmount, 500);
       final over = InvoiceResult.fromJson(_invoiceJson(total: 1000, paid: 1200, status: 'PAID'));
       expect(over.remainingAmount, 0);
+      expect(over.refundAmount, 200);
+      expect(inv.refundAmount, 0);
     });
 
     test('chấp nhận số dạng chuỗi và thiếu trường', () {

@@ -697,11 +697,17 @@ class ResidentService {
     required String phone,
     required String email,
     required String notes,
+    String? fullName,
+    String? idCardNumber,
     DateTime? dateOfBirth,
     String? gender,
     String? avatarUrl,
   }) {
     final body = <String, dynamic>{};
+    final name = fullName?.trim() ?? '';
+    if (name.isNotEmpty && name != original.fullName) body['fullName'] = name;
+    final idCard = idCardNumber?.trim() ?? '';
+    if (idCard.isNotEmpty && idCard != original.idCardNumber) body['idCardNumber'] = idCard;
     final p = phone.replaceAll(RegExp(r'\s'), '');
     if (p != original.phone) body['phone'] = p;
     if (email.trim() != (original.email ?? '')) body['email'] = email.trim();
