@@ -8,11 +8,11 @@ import jakarta.validation.constraints.NotBlank;
  * Identity can be either phone number or email.
  */
 public record LoginRequest(
-        @NotBlank(message = "Phone or email is required")
+        @NotBlank(message = "Vui lòng nhập số điện thoại hoặc email")
         @Schema(defaultValue = "0900000000")
         String identity,
 
-        @NotBlank(message = "Password is required")
+        @NotBlank(message = "Vui lòng nhập mật khẩu")
         @Schema(defaultValue = "Admin@1234")
         String password
 ) {

@@ -90,7 +90,7 @@ class RentalServiceServiceTest {
         assertThatThrownBy(() -> serviceService.create(1L,
             new ServiceCreateCommand("Điện", "FIXED", null, false, null, null)))
                 .isInstanceOf(BaseException.class)
-                .hasMessageContaining("already exists");
+                .hasMessageContaining("đã tồn tại");
     }
 
     @Test
@@ -105,6 +105,6 @@ class RentalServiceServiceTest {
         assertThatThrownBy(() -> serviceService.create(1L,
             new ServiceCreateCommand("Test", "INVALID_TYPE", null, false, null, null)))
                 .isInstanceOf(BaseException.class)
-                .hasMessageContaining("Invalid charge type");
+                .hasMessageContaining("Cách tính phí không hợp lệ");
     }
 }

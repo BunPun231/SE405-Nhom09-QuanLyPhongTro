@@ -2,15 +2,17 @@ package com.roomrental.modules.report.application.service;
 
 import com.roomrental.common.exception.BaseException;
 import com.roomrental.common.util.SecurityUtils;
-import com.roomrental.modules.audit.infrastructure.persistence.AuditLogEntity;
-import com.roomrental.modules.audit.infrastructure.persistence.AuditLogJpaRepository;
+import com.roomrental.modules.activity.infrastructure.persistence.ActivityLogJpaRepository;
 import com.roomrental.modules.contract.infrastructure.persistence.ContractEntity;
 import com.roomrental.modules.contract.infrastructure.persistence.ContractJpaRepository;
+import com.roomrental.modules.finance.domain.model.MeterReading.MeterReadingStatus;
 import com.roomrental.modules.finance.infrastructure.persistence.InvoiceEntity;
 import com.roomrental.modules.finance.infrastructure.persistence.InvoiceJpaRepository;
+import com.roomrental.modules.finance.infrastructure.persistence.MeterReadingJpaRepository;
 import com.roomrental.modules.motel.infrastructure.persistence.MotelEntity;
 import com.roomrental.modules.motel.infrastructure.persistence.MotelJpaRepository;
 import com.roomrental.modules.report.application.dto.*;
+import com.roomrental.modules.room.domain.model.RoomStatus;
 import com.roomrental.modules.room.infrastructure.entity.RoomEntity;
 import com.roomrental.modules.room.infrastructure.repository.RoomJpaRepository;
 import org.springframework.cache.annotation.Cacheable;
@@ -33,22 +35,28 @@ import java.util.stream.Collectors;
 @Transactional(readOnly = true)
 public class ReportService {
 
+    /** "V2": entries of the old "dashboardSummary" cache never expire, so they must not be read again. */
+    public static final String DASHBOARD_CACHE = "dashboardSummaryV2";
+
     private final InvoiceJpaRepository invoiceRepository;
     private final RoomJpaRepository roomRepository;
     private final ContractJpaRepository contractRepository;
     private final MotelJpaRepository motelRepository;
-    private final AuditLogJpaRepository auditLogRepository;
+    private final ActivityLogJpaRepository activityLogRepository;
+    private final MeterReadingJpaRepository meterReadingRepository;
 
     public ReportService(InvoiceJpaRepository invoiceRepository,
                          RoomJpaRepository roomRepository,
                          ContractJpaRepository contractRepository,
                          MotelJpaRepository motelRepository,
-                         AuditLogJpaRepository auditLogRepository) {
+                         ActivityLogJpaRepository activityLogRepository,
+                         MeterReadingJpaRepository meterReadingRepository) {
         this.invoiceRepository = invoiceRepository;
         this.roomRepository = roomRepository;
         this.contractRepository = contractRepository;
         this.motelRepository = motelRepository;
-        this.auditLogRepository = auditLogRepository;
+        this.activityLogRepository = activityLogRepository;
+        this.meterReadingRepository = meterReadingRepository;
     }
 
     /**
@@ -120,13 +128,13 @@ public class ReportService {
         int totalRooms = rooms.size();
         int rented = (int) rooms.stream().filter(r -> "RENTED".equals(r.getStatus())).count();
         int deposited = (int) rooms.stream().filter(r -> "DEPOSITED".equals(r.getStatus())).count();
-        int available = (int) rooms.stream().filter(r -> "AVAILABLE".equals(r.getStatus())).count();
+        int available = (int) rooms.stream().filter(r -> RoomStatus.EMPTY.name().equals(r.getStatus())).count();
         int repairing = (int) rooms.stream().filter(r -> "REPAIRING".equals(r.getStatus())).count();
 
         double occupancyRate = totalRooms > 0 ? (double) (rented + deposited) / totalRooms * 100.0 : 0.0;
 
         List<OccupancyReportResult.RoomSummary> emptyRooms = rooms.stream()
-                .filter(r -> "AVAILABLE".equals(r.getStatus()))
+                .filter(r -> RoomStatus.EMPTY.name().equals(r.getStatus()))
                 .map(r -> new OccupancyReportResult.RoomSummary(
                         r.getId(), r.getRoomNumber(),
                         r.getFloor() != null ? r.getFloor().toString() : "",
@@ -202,10 +210,11 @@ public class ReportService {
 
     /**
      * UC94: Dashboard summary for current tenant.
-     * Cached per-tenant in Redis (cache: "dashboardSummary", key: tenantId).
-     * Cache is invalidated whenever invoices, contracts, or rooms are modified.
+     * Cached per-tenant in Redis (cache: DASHBOARD_CACHE, key: tenantId).
+     * Evicted by DashboardCacheEvictionListener when invoices, contracts, rooms, motels or meter readings are modified;
+     * the TTL (spring.cache.redis.time-to-live) covers date-based figures and recent activities.
      */
-    @Cacheable(value = "dashboardSummary", key = "#tenantId.toString()")
+    @Cacheable(value = DASHBOARD_CACHE, key = "#tenantId.toString()")
     public DashboardSummaryResult getDashboardSummary(UUID tenantId) {
         // tenantId được truyền từ controller (đã extract từ SecurityContext)
         // → @Cacheable key evaluation không cần SecurityContext, tránh 500 error
@@ -221,7 +230,7 @@ public class ReportService {
 
         int totalRooms = allRooms.size();
         int rentedRooms = (int) allRooms.stream().filter(r -> "RENTED".equals(r.getStatus())).count();
-        int availableRooms = (int) allRooms.stream().filter(r -> "AVAILABLE".equals(r.getStatus())).count();
+        int availableRooms = (int) allRooms.stream().filter(r -> RoomStatus.EMPTY.name().equals(r.getStatus())).count();
         double occupancyRate = totalRooms > 0 ? (double) rentedRooms / totalRooms * 100.0 : 0.0;
 
         // Current month finance
@@ -260,9 +269,11 @@ public class ReportService {
                 .count();
         long activeCount = allContracts.stream().filter(c -> "ACTIVE".equals(c.getStatus())).count();
 
-        // Recent activities (last 5 from audit log — no tenantId filter available, get latest)
-        List<DashboardSummaryResult.RecentActivity> activities = auditLogRepository
-                .findAll(PageRequest.of(0, 5, Sort.by("timestamp").descending())).stream()
+        long pendingReadings = meterReadingRepository.countByTenantIdAndStatus(tenantId, MeterReadingStatus.PENDING);
+
+        // Recent activities (last 5 of this tenant)
+        List<DashboardSummaryResult.RecentActivity> activities = activityLogRepository
+                .findByTenantId(tenantId, PageRequest.of(0, 5, Sort.by("timestamp").descending())).stream()
                 .map(a -> new DashboardSummaryResult.RecentActivity(
                         a.getAction(), a.getEntityType(),
                         (a.getAction() != null ? a.getAction() : "") + " "
@@ -271,11 +282,13 @@ public class ReportService {
                 .collect(Collectors.toList());
 
         // Recent invoices (last 5 of current month)
+        Map<Long, String> roomNumbers = allRooms.stream()
+                .collect(Collectors.toMap(RoomEntity::getId, RoomEntity::getRoomNumber));
         List<DashboardSummaryResult.RecentInvoice> recentInvoices = currentMonthInvoices.stream()
                 .sorted(Comparator.comparingLong(InvoiceEntity::getId).reversed())
                 .limit(5)
                 .map(i -> new DashboardSummaryResult.RecentInvoice(
-                        i.getId(), i.getRoomId() != null ? i.getRoomId().toString() : null,
+                        i.getId(), roomNumbers.get(i.getRoomId()),
                         null, i.getTotalAmount(),
                         i.getStatus() != null ? i.getStatus().name() : null,
                         i.getBillingMonth()))
@@ -285,12 +298,12 @@ public class ReportService {
                 totalRooms, rentedRooms, availableRooms, occupancyRate,
                 expectedRevenue, collectedRevenue, pendingDebt,
                 (int) expiringCount, (int) activeCount,
-                (int) unpaidCount, 0,
+                (int) unpaidCount, (int) pendingReadings,
                 activities, recentInvoices);
     }
 
     private MotelEntity validateMotelOwnership(UUID tenantId, Long motelId) {
         return motelRepository.findByIdAndTenantId(motelId, tenantId)
-                .orElseThrow(() -> BaseException.forbidden("Access denied to motel " + motelId));
+                .orElseThrow(() -> BaseException.forbidden("Bạn không có quyền xem khu trọ này"));
     }
 }

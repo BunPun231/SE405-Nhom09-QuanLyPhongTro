@@ -70,7 +70,7 @@ public class RentalServiceService {
         requireMotel(motelId);
 
         if (serviceRepository.existsByMotelIdAndName(motelId, command.name())) {
-            throw BaseException.conflict("Service '" + command.name() + "' already exists in this motel");
+            throw BaseException.conflict("Dịch vụ '" + command.name() + "' đã tồn tại trong khu trọ này");
         }
 
         RentalService svc = new RentalService();
@@ -122,7 +122,7 @@ public class RentalServiceService {
 
         if (command.name() != null && !command.name().isBlank()) {
             if (!command.name().equals(svc.getName()) && serviceRepository.existsByMotelIdAndName(motelId, command.name())) {
-                throw BaseException.conflict("Service '" + command.name() + "' already exists");
+                throw BaseException.conflict("Dịch vụ '" + command.name() + "' đã tồn tại");
             }
             svc.setName(command.name());
         }
@@ -169,7 +169,7 @@ public class RentalServiceService {
                     .orElseThrow(() -> BaseException.notFound("Room", roomId));
             
             if (!room.getMotelId().equals(motelId)) {
-                throw BaseException.badRequest("Room " + roomId + " does not belong to the specified motel");
+                throw BaseException.badRequest("Có phòng không thuộc khu trọ đã chọn");
             }
             
             if (room.getStatus() == RoomStatus.OUT_OF_BUSINESS) {
@@ -223,7 +223,7 @@ public class RentalServiceService {
 
     private ChargeType parseChargeType(String type) {
         try { return ChargeType.valueOf(type); }
-        catch (IllegalArgumentException e) { throw BaseException.badRequest("Invalid charge type: " + type); }
+        catch (IllegalArgumentException e) { throw BaseException.badRequest("Cách tính phí không hợp lệ: " + type); }
     }
 
     private ServiceResult toResult(RentalService svc) {

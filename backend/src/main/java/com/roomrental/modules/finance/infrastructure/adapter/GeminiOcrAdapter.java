@@ -5,12 +5,16 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.roomrental.common.exception.BaseException;
 import com.roomrental.modules.finance.domain.port.OcrPort;
 import com.roomrental.modules.finance.domain.port.OcrResult;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
 
 import java.math.BigDecimal;
@@ -22,6 +26,8 @@ import java.util.Map;
 @Component
 @ConditionalOnProperty(name = "app.ocr.provider", havingValue = "GEMINI")
 public class GeminiOcrAdapter implements OcrPort {
+
+    private static final Logger log = LoggerFactory.getLogger(GeminiOcrAdapter.class);
 
     @Value("${app.gemini.api-key:}")
     private String apiKey;
@@ -35,7 +41,7 @@ public class GeminiOcrAdapter implements OcrPort {
     @Override
     public OcrResult extractReading(byte[] imageBytes, String mimeType) {
         if (apiKey == null || apiKey.trim().isEmpty()) {
-            throw BaseException.badRequest("Gemini API key is not configured in environment (GEMINI_API_KEY)");
+            throw BaseException.badRequest("Chức năng đọc ảnh tự động chưa được cấu hình. Vui lòng nhập tay.");
         }
 
         try {
@@ -92,7 +98,7 @@ public class GeminiOcrAdapter implements OcrPort {
                     .path("text");
 
             if (textNode.isMissingNode() || textNode.asText().isEmpty()) {
-                throw BaseException.badRequest("Gemini did not return any OCR suggestion");
+                throw BaseException.badRequest("Không đọc được chỉ số từ ảnh. Vui lòng chụp lại rõ nét hơn hoặc nhập tay.");
             }
 
             String jsonText = textNode.asText();
@@ -100,16 +106,19 @@ public class GeminiOcrAdapter implements OcrPort {
             JsonNode readingNode = readingJson.path("reading");
 
             if (readingNode.isMissingNode()) {
-                throw BaseException.badRequest("Gemini response is missing the 'reading' field. Raw: " + jsonText);
+                throw BaseException.badRequest("Không đọc được chỉ số từ ảnh. Vui lòng chụp lại rõ nét hơn hoặc nhập tay.");
             }
 
             BigDecimal readingVal = new BigDecimal(readingNode.asText());
             double confidence = 95.0; // Standard high confidence with schema validation
 
             return new OcrResult(readingVal, confidence, jsonText);
+        } catch (RestClientException e) {
+            throw serviceUnavailable(e);
         } catch (Exception e) {
             e.printStackTrace();
-            throw BaseException.badRequest("Failed to extract reading from image via Gemini: " + e.getMessage());
+            if (e instanceof BaseException be) throw be;
+            throw BaseException.badRequest("Không đọc được chỉ số từ ảnh. Vui lòng chụp lại rõ nét hơn hoặc nhập tay.");
         }
     }
 
@@ -119,7 +128,7 @@ public class GeminiOcrAdapter implements OcrPort {
      */
     public String extractIdCardJson(byte[] imageBytes, String mimeType) {
         if (apiKey == null || apiKey.trim().isEmpty()) {
-            throw BaseException.badRequest("Gemini API key is not configured in environment (GEMINI_API_KEY)");
+            throw BaseException.badRequest("Chức năng đọc ảnh tự động chưa được cấu hình. Vui lòng nhập tay.");
         }
 
         try {
@@ -175,18 +184,28 @@ public class GeminiOcrAdapter implements OcrPort {
             JsonNode root = objectMapper.readTree(responseStr);
             JsonNode textNode = root.path("candidates").path(0).path("content").path("parts").path(0).path("text");
             if (textNode.isMissingNode() || textNode.asText().isEmpty()) {
-                throw BaseException.badRequest("Gemini did not return any OCR suggestion for ID card");
+                throw BaseException.badRequest("Không đọc được thông tin CCCD từ ảnh. Vui lòng chụp lại rõ nét hơn hoặc nhập tay.");
             }
             String jsonText = textNode.asText();
             // Basic validation: ensure it's JSON object
             JsonNode parsed = objectMapper.readTree(jsonText);
             if (!parsed.isObject()) {
-                throw BaseException.badRequest("Gemini returned invalid JSON for ID card OCR");
+                throw BaseException.badRequest("Không đọc được thông tin CCCD từ ảnh. Vui lòng chụp lại rõ nét hơn hoặc nhập tay.");
             }
             return objectMapper.writeValueAsString(parsed);
+        } catch (RestClientException e) {
+            throw serviceUnavailable(e);
         } catch (Exception e) {
             e.printStackTrace();
-            throw BaseException.badRequest("Failed to extract ID card from image via Gemini: " + e.getMessage());
+            if (e instanceof BaseException be) throw be;
+            throw BaseException.badRequest("Không đọc được thông tin CCCD từ ảnh. Vui lòng chụp lại rõ nét hơn hoặc nhập tay.");
         }
+    }
+
+    /** Lỗi khi gọi Gemini (hết hạn mức, sai khóa API, mất mạng...): không phải do ảnh, nên không bảo người dùng chụp lại. */
+    private static BaseException serviceUnavailable(RestClientException e) {
+        log.error("Gemini OCR request failed", e);
+        return new BaseException(HttpStatus.SERVICE_UNAVAILABLE, "OCR_UNAVAILABLE",
+                "Chức năng đọc ảnh tự động đang gián đoạn. Vui lòng nhập tay hoặc thử lại sau.");
     }
 }

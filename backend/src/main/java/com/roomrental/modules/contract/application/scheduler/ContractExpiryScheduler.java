@@ -1,11 +1,13 @@
 package com.roomrental.modules.contract.application.scheduler;
 
+import com.roomrental.common.event.DashboardDataChangedEvent;
 import com.roomrental.modules.contract.infrastructure.persistence.ContractJpaRepository;
 import com.roomrental.modules.contract.infrastructure.persistence.ContractEntity;
 import com.roomrental.modules.auth.infrastructure.repository.UserJpaRepository;
 import com.roomrental.modules.auth.infrastructure.entity.UserEntity;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,11 +27,14 @@ public class ContractExpiryScheduler {
 
     private final ContractJpaRepository contractRepository;
     private final UserJpaRepository userRepository;
+    private final ApplicationEventPublisher eventPublisher;
 
     public ContractExpiryScheduler(ContractJpaRepository contractRepository,
-                                   UserJpaRepository userRepository) {
+                                   UserJpaRepository userRepository,
+                                   ApplicationEventPublisher eventPublisher) {
         this.contractRepository = contractRepository;
         this.userRepository = userRepository;
+        this.eventPublisher = eventPublisher;
     }
 
     /**
@@ -54,6 +59,7 @@ public class ContractExpiryScheduler {
             // Mark contract as expired-pending liquidation
             contract.setStatus("PENDING_LIQUIDATION");
             contractRepository.save(contract);
+            eventPublisher.publishEvent(new DashboardDataChangedEvent(contract.getTenantId()));
 
             // Deactivate primary resident if no other active contracts remain
             if (contract.getPrimaryResidentUserId() != null) {

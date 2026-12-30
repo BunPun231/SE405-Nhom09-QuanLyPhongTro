@@ -37,11 +37,29 @@ api.interceptors.response.use(
   }
 );
 
-/** Helper: extract error message from backend response */
+/** Câu tiếng Việt theo mã HTTP, dùng khi backend không gửi kèm câu thông báo. */
+function messageForStatus(status: number): string {
+  if (status === 400) return "Dữ liệu gửi lên chưa hợp lệ. Vui lòng kiểm tra lại.";
+  if (status === 401) return "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.";
+  if (status === 403) return "Bạn không có quyền thực hiện thao tác này.";
+  if (status === 404) return "Không tìm thấy dữ liệu yêu cầu.";
+  if (status === 409) return "Dữ liệu bị trùng hoặc đã thay đổi. Vui lòng tải lại và thử lại.";
+  if (status === 413) return "Tệp gửi lên quá lớn.";
+  if (status >= 500) return "Hệ thống đang gặp sự cố. Vui lòng thử lại sau.";
+  return "Đã xảy ra lỗi. Vui lòng thử lại.";
+}
+
+/** Helper: extract error message from backend response (luôn trả câu tiếng Việt) */
 export function extractError(error: unknown): string {
   if (axios.isAxiosError(error)) {
-    const data = error.response?.data as { message?: string; error?: string } | undefined;
-    return data?.message ?? data?.error ?? error.message ?? "Đã xảy ra lỗi";
+    const data = error.response?.data as { message?: string } | undefined;
+    if (data?.message?.trim()) return data.message;
+    if (error.code === "ECONNABORTED" || error.code === "ETIMEDOUT") {
+      return "Máy chủ phản hồi quá lâu. Vui lòng thử lại sau.";
+    }
+    if (!error.response) return "Không kết nối được máy chủ. Vui lòng kiểm tra mạng và thử lại.";
+    // Lỗi mặc định của Spring/proxy chỉ có trường `error` tiếng Anh ("Not Found"...): không hiện ra.
+    return messageForStatus(error.response.status);
   }
   if (error instanceof Error) {
     // Hide raw JS technical errors from the user UI

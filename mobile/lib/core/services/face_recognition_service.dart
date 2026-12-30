@@ -1,4 +1,5 @@
-﻿import 'dart:convert';
+﻿import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -6,12 +7,12 @@ import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image/image.dart' as img;
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tflite_flutter/tflite_flutter.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 
 
 import '../network/api_client.dart';
+import '../offline/face_store.dart';
 
 class FaceRecognitionService {
   static Interpreter? _interpreter;
@@ -21,6 +22,8 @@ class FaceRecognitionService {
   static const double THRESHOLD = 0.52;
   static Map<String, Map<String, dynamic>>? _registeredFacesCache;
   static DateTime? _lastSyncTime;
+  static Future<void>? _refreshing;
+  static int _revision = 0;
   static const _cacheTTL = Duration(seconds: 20);
   static Future<void>? _initialization;
 
@@ -236,22 +239,16 @@ class FaceRecognitionService {
   }
 
   static Future<void> clearLegacyEmbeddings() async {
-    final prefs = await SharedPreferences.getInstance();
-    final keys = prefs.getKeys().where((k) => k.startsWith('face_')).toList();
-    
     int cleared = 0;
-    for (final key in keys) {
-      final jsonStr = prefs.getString(key);
-      if (jsonStr != null) {
-        try {
-          final data = json.decode(jsonStr);
-          final embedding = data['embedding'] as List?;
-          if (embedding != null && embedding.length == 192) {
-            await prefs.remove(key);
-            cleared++;
-          }
-        } catch (_) {}
-      }
+    for (final entry in (await FaceStore.readAll()).entries) {
+      try {
+        final data = json.decode(entry.value);
+        final embedding = data['embedding'] as List?;
+        if (embedding != null && embedding.length == 192) {
+          await FaceStore.remove(entry.key);
+          cleared++;
+        }
+      } catch (_) {}
     }
     _registeredFacesCache = null;
     print('[MIGRATION] Cleared $cleared legacy 192-dim embeddings');
@@ -518,22 +515,18 @@ class FaceRecognitionService {
       'embeddings': embeddings,
     };
 
-    try {
-      await ApiClient.registerFaceVector(
-        userId: userId,
-        name: name,
-        embeddings: embeddings,
-      );
-      debugPrint('[FACE SYNC] Registered ${embeddings.length} template(s) to backend');
-    } catch (e) {
-      debugPrint('[FACE SYNC] Backend unavailable, local fallback only: $e');
-    }
+    // Lỗi mạng hay bị từ chối đều ném ra: chưa tới máy chủ thì cổng không nhận ra người này,
+    // không được báo đăng ký thành công.
+    await ApiClient.registerFaceVector(
+      userId: userId,
+      name: name,
+      embeddings: embeddings,
+    );
+    debugPrint('[FACE SYNC] Registered ${embeddings.length} template(s) to backend');
 
-    final prefs = await SharedPreferences.getInstance();
-    final data = json.encode(payload);
-    await prefs.setString('face_$userId', data);
-    _registeredFacesCache ??= {};
-    _registeredFacesCache!['face_$userId'] = {
+    await _checkOwner();
+    await FaceStore.write('face_$userId', json.encode(payload));
+    _registeredFacesCache?['face_$userId'] = {
       'userId': userId,
       'name': name,
       'embeddings': embeddings,
@@ -541,15 +534,10 @@ class FaceRecognitionService {
   }
 
   static Future<void> deleteFace(String userId) async {
-    try {
-      await ApiClient.deleteFaceVector(userId);
-      debugPrint('[FACE DELETE] Backend deleted successfully');
-    } catch (e) {
-      debugPrint('[FACE DELETE] Backend error (continuing local): $e');
-    }
+    // Máy chủ chưa xóa thì cổng vẫn nhận người này: để lỗi hiện ra, không chỉ xóa trên máy.
+    await ApiClient.deleteFaceVector(userId);
 
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('face_$userId');
+    await FaceStore.remove('face_$userId');
     _registeredFacesCache?.remove('face_$userId');
     _lastSyncTime = null;
   }
@@ -593,25 +581,49 @@ class FaceRecognitionService {
     return {'userId': userId, 'name': name, 'embeddings': embeddings};
   }
 
+  /// Trả mẫu đang lưu trên máy ngay (quá hạn thì làm mới ngầm), để mất mạng hay mạng
+  /// chậm không làm vòng nhận diện phải chờ.
   static Future<Map<String, Map<String, dynamic>>> getRegisteredFaces({
     bool forceRefresh = false,
   }) async {
-    final now = DateTime.now();
-    if (_lastSyncTime != null && now.difference(_lastSyncTime!) > _cacheTTL) {
-      forceRefresh = true;
+    await _checkOwner();
+    if (!forceRefresh) {
+      final cached = _registeredFacesCache ?? await _loadLocal();
+      final last = _lastSyncTime;
+      if (last != null && DateTime.now().difference(last) <= _cacheTTL) return cached;
+      if (cached.isNotEmpty) {
+        unawaited(_refresh());
+        return cached;
+      }
     }
+    await _refresh();
+    return _registeredFacesCache ?? await _loadLocal();
+  }
 
-    if (!forceRefresh && _registeredFacesCache != null) {
-      return _registeredFacesCache!;
+  /// Mẫu thuộc về khu trọ đang đăng nhập; đã bị xóa thì bỏ cả bản trong bộ nhớ.
+  static Future<void> _checkOwner() async {
+    final tenantId = ApiClient.tenantId;
+    if (tenantId != null) await FaceStore.claim(tenantId);
+    if (_revision != FaceStore.revision) {
+      _revision = FaceStore.revision;
+      _registeredFacesCache = null;
+      _lastSyncTime = null;
     }
+  }
 
-    final prefs = await SharedPreferences.getInstance();
+  static Future<void> _refresh() => _refreshing ??= _sync().whenComplete(() => _refreshing = null);
 
-    // 1. Try backend (authoritative, multi-template format)
+  /// Máy chủ là nguồn đúng: chỉ khi tải được mới bỏ mẫu không còn nữa. Lỗi thì giữ nguyên.
+  static Future<void> _sync() async {
+    final revision = FaceStore.revision;
+    final session = ApiClient.session;
+    bool stale() => revision != FaceStore.revision || session != ApiClient.session;
     try {
+      // Chưa đăng nhập (máy quét hết phiên): dùng mẫu đã lưu.
+      if (ApiClient.accessToken == null) return;
       final remoteFaces = await ApiClient.getFaceVectors();
+      if (stale()) return;
       final remoteMap = <String, Map<String, dynamic>>{};
-      final remoteKeys = <String>{};
 
       for (final face in remoteFaces) {
         final normalized = _normalizeFaceEntry(face);
@@ -621,52 +633,46 @@ class FaceRecognitionService {
         }
         final key = 'face_${normalized['userId']}';
         remoteMap[key] = normalized;
-        remoteKeys.add(key);
-        await prefs.setString(key, json.encode(normalized));
+        await FaceStore.write(key, json.encode(normalized));
       }
 
-      // Remove local stale keys that no longer exist on backend (Single Source of Truth)
-      final allLocalKeys = prefs.getKeys().where((k) => k.startsWith('face_'));
-      for (final key in allLocalKeys) {
-        if (!remoteKeys.contains(key)) {
-          await prefs.remove(key);
+      for (final key in await FaceStore.keys()) {
+        if (!remoteMap.containsKey(key)) {
+          await FaceStore.remove(key);
           debugPrint('[FACE SYNC] Removed stale local $key');
         }
       }
-
-      _lastSyncTime = now;
-      _registeredFacesCache = remoteMap;
-      return remoteMap;
+      if (!stale()) _registeredFacesCache = remoteMap;
     } catch (e) {
-      debugPrint('[FACE SYNC] Backend sync failed, fallback to local storage: $e');
+      debugPrint('[FACE SYNC] Backend sync failed, keeping local faces: $e');
+    } finally {
+      _lastSyncTime = DateTime.now();
     }
+  }
 
-    // 2. Fallback: local SharedPreferences (with legacy migration)
-    final keys = prefs.getKeys().where((k) => k.startsWith('face_'));
+  static Future<Map<String, Map<String, dynamic>>> _loadLocal() async {
     final Map<String, Map<String, dynamic>> faces = {};
-    for (final key in keys) {
-      final jsonStr = prefs.getString(key);
-      if (jsonStr == null) continue;
+    for (final entry in (await FaceStore.readAll()).entries) {
+      final key = entry.key;
       try {
-        final raw = Map<String, dynamic>.from(json.decode(jsonStr) as Map);
+        final raw = Map<String, dynamic>.from(json.decode(entry.value) as Map);
         final normalized = _normalizeFaceEntry(raw);
         if (normalized == null) {
           debugPrint('[FACE MIGRATION] Delete invalid/legacy $key');
-          await prefs.remove(key);
+          await FaceStore.remove(key);
           continue;
         }
         // Persist migrated/clean format if it changed (legacy or no embeddings)
         if (raw['embeddings'] == null || raw['embedding'] != null) {
-          await prefs.setString(key, json.encode(normalized));
+          await FaceStore.write(key, json.encode(normalized));
         }
         faces[key] = normalized;
       } catch (e) {
         debugPrint('[FACE LOAD] Parse error $key: $e');
-        await prefs.remove(key);
+        await FaceStore.remove(key);
       }
     }
-    _registeredFacesCache = faces;
-    return faces;
+    return _registeredFacesCache = faces;
   }
 
   static Future<Map<String, dynamic>?> recognizeFace(

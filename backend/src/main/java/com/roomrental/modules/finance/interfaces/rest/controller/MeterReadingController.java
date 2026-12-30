@@ -13,7 +13,9 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Base64;
+import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 import com.roomrental.common.util.HashidsCodec;
 import com.roomrental.common.exception.BaseException;
 
@@ -45,9 +47,18 @@ public class MeterReadingController {
     @PreAuthorize("hasAnyRole('MANAGER', 'ADMIN', 'RESIDENT')")
     @Operation(summary = "Submit a meter reading manually (UC70)")
     public ResponseEntity<MeterReadingResult> submit(@RequestBody @Valid MeterReadingRequest request) {
+        byte[] imageBytes = null;
+        if (request.base64Image() != null && !request.base64Image().isBlank()) {
+            try {
+                imageBytes = Base64.getDecoder().decode(request.base64Image());
+            } catch (IllegalArgumentException e) {
+                throw BaseException.badRequest("Ảnh không hợp lệ");
+            }
+        }
         MeterReadingSubmitCommand cmd = new MeterReadingSubmitCommand(
             request.roomId(), request.serviceId(), request.billingMonth(),
-            request.newReading(), request.readingImageUrl()
+            request.newReading(), request.readingImageUrl(), imageBytes, request.mimeType(),
+            request.performedAt()
         );
         return ResponseEntity.ok(service.submit(cmd));
     }
@@ -85,6 +96,29 @@ public class MeterReadingController {
         return ResponseEntity.ok(service.reject(id, reason));
     }
 
+    @GetMapping("/rooms/{roomId}/old-reading")
+    @PreAuthorize("hasAnyRole('MANAGER', 'ADMIN', 'RESIDENT')")
+    @Operation(summary = "Old reading that will be used for the next submission (UC70)")
+    public ResponseEntity<Map<String, Object>> getOldReading(
+            @PathVariable String roomId,
+            @RequestParam Long serviceId) {
+        Long decoded = decodeRoomId(roomId);
+        BigDecimal old = service.getCurrentOldReading(decoded, serviceId);
+        return ResponseEntity.ok(Map.of("roomId", decoded, "serviceId", serviceId, "oldReading", old));
+    }
+
+    private Long decodeRoomId(String roomId) {
+        Long decoded = hashidsCodec.decode(roomId);
+        if (decoded == null) {
+            try {
+                decoded = Long.parseLong(roomId);
+            } catch (NumberFormatException e) {
+                throw BaseException.badRequest("Phòng không hợp lệ");
+            }
+        }
+        return decoded;
+    }
+
     @GetMapping("/rooms/{roomId}/history")
     @PreAuthorize("hasAnyRole('MANAGER', 'ADMIN', 'RESIDENT')")
     @Operation(summary = "Get reading history for a room (UC72)")
@@ -94,7 +128,7 @@ public class MeterReadingController {
             try {
                 decoded = Long.parseLong(roomId);
             } catch (NumberFormatException e) {
-                throw BaseException.badRequest("roomId: invalid");
+                throw BaseException.badRequest("Phòng không hợp lệ");
             }
         }
         return ResponseEntity.ok(service.getHistory(decoded));
@@ -111,7 +145,7 @@ public class MeterReadingController {
             try {
                 decoded = Long.parseLong(roomId);
             } catch (NumberFormatException e) {
-                throw BaseException.badRequest("roomId: invalid");
+                throw BaseException.badRequest("Phòng không hợp lệ");
             }
         }
         return ResponseEntity.ok(service.getConsumptionTrend(decoded, months));

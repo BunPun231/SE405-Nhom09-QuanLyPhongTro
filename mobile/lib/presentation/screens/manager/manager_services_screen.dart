@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/services/motel_service.dart';
 import '../../../core/services/service_service.dart';
+import '../../widgets/tap_area.dart';
+import '../../widgets/online_only.dart';
 
 class ManagerServicesScreen extends StatefulWidget {
   const ManagerServicesScreen({Key? key}) : super(key: key);
@@ -69,12 +71,12 @@ class _ManagerServicesScreenState extends State<ManagerServicesScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
-      floatingActionButton: FloatingActionButton(
+      floatingActionButton: OnlineOnly(child: FloatingActionButton(
         onPressed: () => _showServiceFormSheet(),
         backgroundColor: AppColors.primary,
         elevation: 2,
         child: const Icon(Icons.add_rounded, color: Colors.white),
-      ),
+      )),
       body: Column(
         children: [
           // Motel Selector bar
@@ -89,7 +91,8 @@ class _ManagerServicesScreenState extends State<ManagerServicesScreen> {
                     final isSelected = motel.id == _selectedMotel?.id;
                     return Padding(
                       padding: const EdgeInsets.only(right: 8),
-                      child: GestureDetector(
+                      child: TapArea(
+                        selected: isSelected,
                         onTap: () {
                           if (!isSelected) _loadServicesForMotel(motel);
                         },
@@ -286,24 +289,24 @@ class _ManagerServicesScreenState extends State<ManagerServicesScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                TextButton.icon(
+                OnlineOnly(child: TextButton.icon(
                   onPressed: () => _showAssignRoomsSheet(s),
                   icon: const Icon(Icons.meeting_room_outlined, size: 14),
                   label: const Text('Áp dụng phòng', style: TextStyle(fontSize: 12)),
                   style: TextButton.styleFrom(foregroundColor: AppColors.primary),
-                ),
-                TextButton.icon(
+                )),
+                OnlineOnly(child: TextButton.icon(
                   onPressed: () => _showServiceFormSheet(editing: s),
                   icon: const Icon(Icons.edit_outlined, size: 14),
                   label: const Text('Sửa', style: TextStyle(fontSize: 12)),
                   style: TextButton.styleFrom(foregroundColor: AppColors.textSecondaryLight),
-                ),
-                TextButton.icon(
+                )),
+                OnlineOnly(child: TextButton.icon(
                   onPressed: () => _deleteService(s),
                   icon: const Icon(Icons.delete_outline_rounded, size: 14),
                   label: const Text('Xóa', style: TextStyle(fontSize: 12)),
                   style: TextButton.styleFrom(foregroundColor: AppColors.danger),
-                ),
+                )),
               ],
             ),
           ],
@@ -358,7 +361,13 @@ class _ManagerServicesScreenState extends State<ManagerServicesScreen> {
       });
       final results = await Future.wait(futures);
       assignedRoomIds = results.whereType<int>().toList();
-    } catch (_) {}
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Không tải được danh sách phòng. Kiểm tra kết nối rồi thử lại.')),
+      );
+      return;
+    }
 
     if (!mounted) return;
 
@@ -397,14 +406,16 @@ class _ManagerServicesScreenState extends State<ManagerServicesScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
-                  GestureDetector(
-                    onTap: () => setSheetState(() => selected.addAll(rooms.map((r) => r.id))),
-                    child: const Text('Chọn tất cả', style: TextStyle(color: AppColors.primary, fontSize: 12, fontWeight: FontWeight.bold)),
+                  TextButton(
+                    onPressed: () => setSheetState(() => selected.addAll(rooms.map((r) => r.id))),
+                    style: TextButton.styleFrom(foregroundColor: AppColors.primary),
+                    child: const Text('Chọn tất cả', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                   ),
-                  const SizedBox(width: 12),
-                  GestureDetector(
-                    onTap: () => setSheetState(() => selected.clear()),
-                    child: const Text('Bỏ chọn', style: TextStyle(color: AppColors.textSecondaryLight, fontSize: 12)),
+                  const SizedBox(width: 4),
+                  TextButton(
+                    onPressed: () => setSheetState(() => selected.clear()),
+                    style: TextButton.styleFrom(foregroundColor: AppColors.textSecondaryLight),
+                    child: const Text('Bỏ chọn', style: TextStyle(fontSize: 12)),
                   ),
                 ],
               ),
@@ -675,8 +686,9 @@ class _ManagerServicesScreenState extends State<ManagerServicesScreen> {
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
                                 const Text('Cấu hình bậc giá lũy tiến (Điện/Nước)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1E293B))),
-                                GestureDetector(
-                                  onTap: () {
+                                TextButton(
+                                  style: TextButton.styleFrom(foregroundColor: AppColors.primary),
+                                  onPressed: () {
                                     setSheetState(() {
                                       final lastEnd = tierCtrls.isNotEmpty ? (int.tryParse(tierCtrls.last['end']!.text) ?? 0) : 0;
                                       tierCtrls.add({
@@ -686,7 +698,7 @@ class _ManagerServicesScreenState extends State<ManagerServicesScreen> {
                                       });
                                     });
                                   },
-                                  child: const Text('+ Thêm bậc', style: TextStyle(color: AppColors.primary, fontSize: 12, fontWeight: FontWeight.bold)),
+                                  child: const Text('+ Thêm bậc', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                                 ),
                               ],
                             ),
@@ -830,7 +842,7 @@ class _ManagerServicesScreenState extends State<ManagerServicesScreen> {
   }
 
   Widget _suggestionChip(String label, VoidCallback onTap) {
-    return GestureDetector(
+    return TapArea(
       onTap: onTap,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),

@@ -6,6 +6,8 @@ import '../../../core/services/contract_service.dart';
 import '../../../core/network/api_client.dart';
 import '../../widgets/account_widgets.dart';
 import 'face_register_screen.dart';
+import '../../../core/utils/error_text.dart';
+import '../../widgets/online_only.dart';
 
 class TenantProfileScreen extends StatefulWidget {
   final VoidCallback? onLogout;
@@ -34,7 +36,11 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
     try {
       final contracts = await ContractService.listMine();
       if (contracts.isNotEmpty) {
-        room = 'Phòng #${contracts.first.roomId}';
+        final detail = await ContractService.getDetail(contracts.first.id)
+            .then<ContractDetailResult?>((d) => d)
+            .catchError((_) => null);
+        final number = detail?.roomNumber;
+        room = number != null && number.isNotEmpty ? 'Phòng $number' : 'Đang thuê phòng';
       }
     } catch (_) {}
 
@@ -170,7 +176,7 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
                 const SizedBox(height: 20),
                 SizedBox(
                   width: double.infinity,
-                  child: ElevatedButton(
+                  child: OnlineOnly(child: ElevatedButton(
                     onPressed: isSubmitting
                         ? null
                         : () async {
@@ -216,9 +222,7 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
                             } catch (e) {
                               setModalState(() {
                                 isSubmitting = false;
-                                errorMsg = e
-                                    .toString()
-                                    .replaceFirst('Exception: ', '');
+                                errorMsg = errorText(e);
                               });
                             }
                           },
@@ -238,7 +242,7 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
                         : const Text('Lưu mật khẩu mới',
                             style: TextStyle(
                                 fontWeight: FontWeight.bold, fontSize: 15)),
-                  ),
+                  )),
                 ),
               ],
             ),
@@ -384,13 +388,13 @@ class _TenantProfileScreenState extends State<TenantProfileScreen> {
                 },
               ),
               const Divider(height: 1, indent: 60),
-              _buildTile(
+              OnlineOnly(child: _buildTile(
                 icon: Icons.face_retouching_natural_rounded,
                 color: const Color(0xFF0EA5E9),
                 title: 'Đăng ký khuôn mặt',
                 subtitle: 'Dùng khuôn mặt để mở cổng',
                 onTap: _openFaceRegistration,
-              ),
+              )),
             ],
           ),
         ),

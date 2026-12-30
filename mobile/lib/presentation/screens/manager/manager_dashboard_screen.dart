@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/services/report_service.dart';
+import '../../widgets/tap_area.dart';
+import '../../../core/utils/error_text.dart';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 String _fmtCurrency(double v) {
@@ -126,7 +128,7 @@ class _ManagerDashboardScreenState extends State<ManagerDashboardScreen> {
     } catch (e) {
       if (mounted) setState(() {
         _isLoading = false;
-        _error = e.toString().replaceFirst('Exception: ', '');
+        _error = errorText(e);
       });
     }
   }
@@ -197,12 +199,18 @@ class _ManagerDashboardScreenState extends State<ManagerDashboardScreen> {
           const Text('Tổng quan hệ thống', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Color(0xFF0F172A), letterSpacing: -0.5)),
           Text('${days[now.weekday % 7]}, ${now.day}/${now.month}/${now.year}', style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8))),
         ]),
-        GestureDetector(
-          onTap: _loadDashboardData,
-          child: Container(
-            width: 36, height: 36,
-            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFFE2E8F0))),
-            child: const Icon(Icons.refresh_rounded, size: 18, color: Color(0xFF475569)),
+        IconButton(
+          tooltip: 'Tải lại số liệu',
+          onPressed: _loadDashboardData,
+          icon: const Icon(Icons.refresh_rounded, size: 18, color: Color(0xFF475569)),
+          style: IconButton.styleFrom(
+            backgroundColor: Colors.white,
+            fixedSize: const Size(36, 36),
+            minimumSize: const Size(36, 36),
+            padding: EdgeInsets.zero,
+            tapTargetSize: MaterialTapTargetSize.padded,
+            side: const BorderSide(color: Color(0xFFE2E8F0)),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
           ),
         ),
       ]),
@@ -261,11 +269,13 @@ class _ManagerDashboardScreenState extends State<ManagerDashboardScreen> {
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
             child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
               const Text('Tài chính tháng này', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
-              GestureDetector(
-                onTap: () => widget.onNavigate('reports'),
-                child: const Row(children: [
-                  Text('Xem báo cáo', style: TextStyle(fontSize: 12, color: AppColors.primary, fontWeight: FontWeight.w600)),
-                  Icon(Icons.chevron_right_rounded, size: 16, color: AppColors.primary),
+              TextButton(
+                // Router dùng khóa 'analytics' cho Thống kê & Báo cáo.
+                onPressed: () => widget.onNavigate('analytics'),
+                style: TextButton.styleFrom(foregroundColor: AppColors.primary),
+                child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                  Text('Xem báo cáo', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                  Icon(Icons.chevron_right_rounded, size: 16),
                 ]),
               ),
             ]),
@@ -421,8 +431,9 @@ class _ManagerDashboardScreenState extends State<ManagerDashboardScreen> {
   );
 
   Widget _actionItem({required IconData icon, required Color iconColor, required Color bg, required Color border, required String title, required String sub, required VoidCallback onTap}) =>
-    GestureDetector(
+    TapArea(
       onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
       child: Container(
         margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
         padding: const EdgeInsets.all(12),
@@ -496,7 +507,7 @@ class _ManagerDashboardScreenState extends State<ManagerDashboardScreen> {
     ]),
   );
 
-  Widget _quickBtn(IconData icon, String label, String page) => GestureDetector(
+  Widget _quickBtn(IconData icon, String label, String page) => TapArea(
     onTap: () => widget.onNavigate(page),
     child: Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),

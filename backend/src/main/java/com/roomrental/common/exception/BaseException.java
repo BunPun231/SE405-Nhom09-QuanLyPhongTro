@@ -28,8 +28,33 @@ public class BaseException extends RuntimeException {
     // ── Static factories for common error patterns ────────────────────
 
     public static BaseException notFound(String entity, Object id) {
+        // Không đưa id thô vào câu hiển thị cho người dùng.
         return new BaseException(HttpStatus.NOT_FOUND, "NOT_FOUND",
-                entity + " not found with id: " + id);
+                "Không tìm thấy " + entityLabel(entity) + ". Dữ liệu có thể đã bị xóa, vui lòng tải lại.");
+    }
+
+    /** Tên tiếng Việt của thực thể để hiển thị trong thông báo lỗi cho người dùng. */
+    static String entityLabel(String entity) {
+        if (entity == null) return "dữ liệu";
+        return switch (entity) {
+            case "Contract" -> "hợp đồng";
+            case "ContractAppendix" -> "phụ lục hợp đồng";
+            case "Room" -> "phòng";
+            case "Motel" -> "khu trọ";
+            case "Invoice" -> "hóa đơn";
+            case "Transaction" -> "giao dịch";
+            case "MeterReading" -> "chỉ số điện nước";
+            case "Service" -> "dịch vụ";
+            case "Device" -> "thiết bị";
+            case "DeviceUsage for room" -> "thiết bị trong phòng";
+            case "MaintenanceTicket" -> "phiếu bảo trì";
+            case "Technician" -> "kỹ thuật viên";
+            case "Resident" -> "khách thuê";
+            case "User" -> "người dùng";
+            case "Tenant" -> "tài khoản quản lý";
+            case "Notification" -> "thông báo";
+            default -> "dữ liệu";
+        };
     }
 
     public static BaseException conflict(String message) {

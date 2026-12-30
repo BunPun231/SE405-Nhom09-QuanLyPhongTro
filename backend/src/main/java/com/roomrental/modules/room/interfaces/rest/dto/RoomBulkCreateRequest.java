@@ -6,7 +6,7 @@ import jakarta.validation.constraints.NotEmpty;
 import java.util.List;
 
 public record RoomBulkCreateRequest(
-        @NotEmpty(message = "rooms: required")
+        @NotEmpty(message = "Vui lòng nhập danh sách phòng")
         List<@Valid RoomCreateRequest> rooms
 ) {
 }

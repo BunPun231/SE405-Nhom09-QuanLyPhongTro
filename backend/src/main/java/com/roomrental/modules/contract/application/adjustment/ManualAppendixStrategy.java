@@ -29,10 +29,10 @@ public class ManualAppendixStrategy implements ContractAdjustmentStrategy {
     public Long process(Contract contract, ContractAdjustmentRequest request) {
         LocalDate effectiveDate = request.effectiveDate();
         if (effectiveDate == null) {
-            throw BaseException.badRequest("Ngày hiệu lực là bắt buộc");
+            throw BaseException.badRequest("Vui lòng chọn ngày hiệu lực");
         }
         if (request.metadata() == null || request.metadata().isBlank()) {
-            throw BaseException.badRequest("Nội dung điều khoản là bắt buộc");
+            throw BaseException.badRequest("Thiếu nội dung điều chỉnh");
         }
 
         UUID actorId = SecurityUtils.getCurrentUserId();

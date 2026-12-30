@@ -1,6 +1,7 @@
 package com.roomrental.modules.finance.application.service;
 
 import com.roomrental.common.exception.BaseException;
+import com.roomrental.common.util.DeviceTime;
 import com.roomrental.common.util.SecurityUtils;
 import com.roomrental.modules.finance.application.dto.*;
 import com.roomrental.modules.finance.application.event.*;
@@ -10,22 +11,26 @@ import com.roomrental.modules.finance.domain.repository.ServiceUsageRepository;
 import com.roomrental.modules.finance.domain.model.ServiceUsage;
 import com.roomrental.modules.finance.domain.port.OcrPort;
 import com.roomrental.modules.finance.domain.port.OcrResult;
+import com.roomrental.modules.finance.domain.repository.InvoiceRepository;
 import com.roomrental.modules.finance.domain.repository.MeterReadingRepository;
 import com.roomrental.modules.room.domain.model.Room;
 import com.roomrental.modules.room.domain.model.RoomStatus;
-import com.roomrental.modules.room.domain.repository.RoomRepository;
+import com.roomrental.modules.room.application.service.RoomAccessGuard;
 import com.roomrental.modules.service.domain.model.RentalService;
 import com.roomrental.modules.service.domain.repository.RentalServiceRepository;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -37,8 +42,9 @@ public class MeterReadingService {
     private final OcrPort ocrPort;
     private final ApplicationEventPublisher eventPublisher;
     private final CloudinaryService cloudinaryService;
-    private final RoomRepository roomRepository;
+    private final RoomAccessGuard roomAccessGuard;
     private final RentalServiceRepository rentalServiceRepository;
+    private final InvoiceRepository invoiceRepository;
 
     public MeterReadingService(
             MeterReadingRepository meterReadingRepository,
@@ -46,15 +52,17 @@ public class MeterReadingService {
             OcrPort ocrPort,
             ApplicationEventPublisher eventPublisher,
             CloudinaryService cloudinaryService,
-            RoomRepository roomRepository,
-            RentalServiceRepository rentalServiceRepository) {
+            RoomAccessGuard roomAccessGuard,
+            RentalServiceRepository rentalServiceRepository,
+            InvoiceRepository invoiceRepository) {
         this.meterReadingRepository = meterReadingRepository;
         this.serviceUsageRepository = serviceUsageRepository;
         this.ocrPort = ocrPort;
         this.eventPublisher = eventPublisher;
         this.cloudinaryService = cloudinaryService;
-        this.roomRepository = roomRepository;
+        this.roomAccessGuard = roomAccessGuard;
         this.rentalServiceRepository = rentalServiceRepository;
+        this.invoiceRepository = invoiceRepository;
     }
 
     @Transactional
@@ -63,10 +71,9 @@ public class MeterReadingService {
         UUID actorId = SecurityUtils.getCurrentUserId();
         LocalDate billingMonth = normalizeBillingMonth(command.billingMonth());
 
-        Room room = roomRepository.findById(command.roomId())
-                .orElseThrow(() -> BaseException.notFound("Room", command.roomId()));
+        Room room = roomAccessGuard.requireRoom(command.roomId());
         if (room.getStatus() == RoomStatus.EMPTY || room.getStatus() == RoomStatus.OUT_OF_BUSINESS) {
-            throw BaseException.badRequest("Không thể ghi chỉ số cho phòng Trống hoặc Ngừng kinh doanh");
+            throw BaseException.badRequest("Không thể ghi chỉ số cho phòng trống hoặc ngừng kinh doanh");
         }
 
         // 1. Validate only 1 APPROVED per billingMonth per service
@@ -76,7 +83,37 @@ public class MeterReadingService {
             serviceUsageId, billingMonth, MeterReadingStatus.APPROVED.name()
         );
         if (hasApproved) {
-            throw BaseException.badRequest("Đã có chỉ số được duyệt cho tháng này");
+            // Chỉ số của Quản lý được duyệt ngay, nên gửi lại (mất phản hồi) phải trả bản đã lưu thay vì báo lỗi
+            Optional<MeterReading> resent = meterReadingRepository
+                    .findByRoomIdAndBillingMonth(command.roomId(), billingMonth).stream()
+                    .filter(r -> serviceUsageId.equals(r.getServiceUsageId()))
+                    .filter(r -> r.getStatus() == MeterReadingStatus.APPROVED)
+                    .filter(r -> actorId.equals(r.getSubmittedBy()))
+                    .filter(r -> r.getNewReading() != null && command.newReading() != null
+                            && r.getNewReading().compareTo(command.newReading()) == 0)
+                    .findFirst();
+            if (resent.isPresent()) {
+                return toResult(resent.get(), null);
+            }
+            throw new BaseException(HttpStatus.CONFLICT, "METER_ALREADY_APPROVED",
+                    "Phòng đã có chỉ số được duyệt cho tháng này");
+        }
+
+        if (invoiceRepository.existsActiveMonthlyByRoomIdAndBillingMonth(command.roomId(), billingMonth)) {
+            throw new BaseException(HttpStatus.CONFLICT, "METER_PERIOD_CLOSED",
+                    "Tháng này đã lập hóa đơn nên không thể ghi thêm chỉ số");
+        }
+
+        OffsetDateTime performedAt = DeviceTime.clamp(command.performedAt());
+        List<MeterReading> monthReadings = meterReadingRepository
+                .findByRoomIdAndBillingMonth(command.roomId(), billingMonth).stream()
+                .filter(r -> serviceUsageId.equals(r.getServiceUsageId()))
+                .toList();
+        // Bản ghi ngoại tuyến cũ hơn không được đè lên chỉ số đang chờ duyệt mới hơn
+        if (performedAt != null && monthReadings.stream().anyMatch(r -> r.getStatus() == MeterReadingStatus.PENDING
+                && r.getPerformedAt() != null && r.getPerformedAt().isAfter(performedAt))) {
+            throw new BaseException(HttpStatus.CONFLICT, "METER_NEWER_EXISTS",
+                    "Đã có chỉ số ghi sau thời điểm này đang chờ duyệt");
         }
 
         BigDecimal oldReading = resolveOldReading(serviceUsageId);
@@ -85,7 +122,23 @@ public class MeterReadingService {
             throw BaseException.badRequest("Chỉ số mới không được nhỏ hơn chỉ số cũ");
         }
 
-        MeterReading reading = new MeterReading();
+        String imageUrl = command.readingImageUrl();
+        if (command.imageBytes() != null && command.imageBytes().length > 0) {
+            try {
+                imageUrl = cloudinaryService.uploadImage(command.imageBytes(), "meter-readings");
+            } catch (IOException e) {
+                throw BaseException.badRequest("Không thể tải ảnh đồng hồ lên: " + e.getMessage());
+            }
+        }
+
+        // BR70.4: a not-yet-approved reading of the same service/month is overwritten
+        // instead of creating a duplicate record.
+        MeterReading reading = monthReadings.stream()
+                .filter(r -> r.getStatus() != MeterReadingStatus.APPROVED)
+                .findFirst()
+                .orElseGet(MeterReading::new);
+        reading.setRejectReason(null);
+        reading.setPerformedAt(performedAt);
         reading.setTenantId(tenantId);
         reading.setRoomId(command.roomId());
         reading.setServiceUsageId(serviceUsageId);
@@ -93,7 +146,9 @@ public class MeterReadingService {
         reading.setOldReading(oldReading);
         reading.setNewReading(command.newReading());
         reading.calculateConsumption();
-        reading.setReadingImageUrl(command.readingImageUrl());
+        if (imageUrl != null || reading.getId() == null) {
+            reading.setReadingImageUrl(imageUrl);
+        }
         
         String role = SecurityUtils.getCurrentRole();
         if ("MANAGER".equals(role) || "ADMIN".equals(role)) {
@@ -104,7 +159,9 @@ public class MeterReadingService {
         }
         
         reading.setSubmittedBy(actorId);
-        reading.setCreatedAt(OffsetDateTime.now());
+        if (reading.getCreatedAt() == null) {
+            reading.setCreatedAt(OffsetDateTime.now());
+        }
         reading.setUpdatedAt(OffsetDateTime.now());
 
         MeterReading saved = meterReadingRepository.save(reading);
@@ -119,10 +176,9 @@ public class MeterReadingService {
 
     @Transactional(readOnly = true)
     public MeterReadingResult submitWithOcr(MeterReadingOcrCommand command) {
-        Room room = roomRepository.findById(command.roomId())
-                .orElseThrow(() -> BaseException.notFound("Room", command.roomId()));
+        Room room = roomAccessGuard.requireRoom(command.roomId());
         if (room.getStatus() == RoomStatus.EMPTY || room.getStatus() == RoomStatus.OUT_OF_BUSINESS) {
-            throw BaseException.badRequest("Không thể ghi chỉ số cho phòng Trống hoặc Ngừng kinh doanh");
+            throw BaseException.badRequest("Không thể ghi chỉ số cho phòng trống hoặc ngừng kinh doanh");
         }
 
         Long serviceUsageId = resolveActiveServiceUsageId(command.roomId(), command.serviceId());
@@ -132,7 +188,7 @@ public class MeterReadingService {
         OcrResult ocrResult = ocrPort.extractReading(command.imageBytes(), command.mimeType());
         
         if (ocrResult == null || ocrResult.extractedValue() == null) {
-            throw BaseException.badRequest("Không thể trích xuất chỉ số từ ảnh");
+            throw BaseException.badRequest("Không đọc được chỉ số từ ảnh. Vui lòng chụp lại rõ nét hơn hoặc nhập tay.");
         }
 
         String imageUrl = null;
@@ -156,6 +212,8 @@ public class MeterReadingService {
             imageUrl,
             ocrResult.confidence(),
             null,
+            null,
+            null,
             null
         );
     }
@@ -167,7 +225,7 @@ public class MeterReadingService {
             .orElseThrow(() -> BaseException.notFound("MeterReading", id));
 
         if (!reading.canBeApproved()) {
-            throw BaseException.badRequest("Chỉ số không ở trạng thái Chờ duyệt");
+            throw BaseException.badRequest("Chỉ số này không còn ở trạng thái chờ duyệt");
         }
 
         // Anomaly logic (BR70.7) - > 130% avg. Skipped for brevity, can add later.
@@ -193,15 +251,19 @@ public class MeterReadingService {
 
     @Transactional
     public MeterReadingResult reject(Long id, String reason) {
+        if (reason == null || reason.isBlank()) {
+            throw BaseException.badRequest("Vui lòng nhập lý do từ chối");
+        }
         UUID tenantId = SecurityUtils.requireTenantId();
         MeterReading reading = meterReadingRepository.findByIdAndTenantId(id, tenantId)
             .orElseThrow(() -> BaseException.notFound("MeterReading", id));
 
         if (!reading.canBeApproved()) {
-            throw BaseException.badRequest("Chỉ số không ở trạng thái Chờ duyệt");
+            throw BaseException.badRequest("Chỉ số này không còn ở trạng thái chờ duyệt");
         }
 
         reading.setStatus(MeterReadingStatus.REJECTED);
+        reading.setRejectReason(reason.trim());
         reading.setUpdatedAt(OffsetDateTime.now());
         
         MeterReading saved = meterReadingRepository.save(reading);
@@ -228,6 +290,7 @@ public class MeterReadingService {
 
     @Transactional(readOnly = true)
     public List<MeterReadingResult> getHistory(Long roomId) {
+        roomAccessGuard.requireRoom(roomId);
         UUID tenantId = SecurityUtils.requireTenantId();
         return meterReadingRepository.findByRoomIdAndTenantId(roomId, tenantId).stream()
             .filter(r -> r.getStatus() == MeterReadingStatus.APPROVED)
@@ -243,6 +306,13 @@ public class MeterReadingService {
         return getHistory(roomId).stream()
             .limit(months)
             .collect(Collectors.toList());
+    }
+
+    /** UC70: old reading the system will use for the next submission (pre-filled on the form). */
+    @Transactional(readOnly = true)
+    public BigDecimal getCurrentOldReading(Long roomId, Long serviceId) {
+        roomAccessGuard.requireRoom(roomId);
+        return resolveOldReading(resolveActiveServiceUsageId(roomId, serviceId));
     }
 
     private MeterReadingResult toResult(MeterReading reading, Double confidence) {
@@ -272,13 +342,15 @@ public class MeterReadingService {
             reading.getReadingImageUrl(),
             confidence,
             reading.getCreatedAt(),
-            reading.getUpdatedAt()
+            reading.getUpdatedAt(),
+            reading.getRejectReason(),
+            reading.getPerformedAt()
         );
     }
 
     private LocalDate normalizeBillingMonth(LocalDate billingMonth) {
         if (billingMonth == null) {
-            throw BaseException.badRequest("billingMonth: required");
+            throw BaseException.badRequest("Vui lòng chọn tháng ghi chỉ số");
         }
         return billingMonth.withDayOfMonth(1);
     }

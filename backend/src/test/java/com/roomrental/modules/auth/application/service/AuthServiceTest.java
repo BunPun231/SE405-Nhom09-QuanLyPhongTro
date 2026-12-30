@@ -105,7 +105,7 @@ class AuthServiceTest {
             assertThatThrownBy(() -> authService.registerManager(
                     new RegisterCommand("T", "N", "0901234567", null, "pw")))
                     .isInstanceOf(BaseException.class)
-                    .hasMessageContaining("Phone number is already registered");
+                    .hasMessageContaining("Số điện thoại đã được đăng ký");
         }
 
         @Test
@@ -117,7 +117,7 @@ class AuthServiceTest {
             assertThatThrownBy(() -> authService.registerManager(
                     new RegisterCommand("T", "N", "0901111111", "dup@test.com", "pw")))
                     .isInstanceOf(BaseException.class)
-                    .hasMessageContaining("Email is already registered");
+                    .hasMessageContaining("Email đã được đăng ký");
         }
     }
 
@@ -150,7 +150,7 @@ class AuthServiceTest {
 
             assertThatThrownBy(() -> authService.login(new LoginCommand("0901234567", "wrong")))
                     .isInstanceOf(BaseException.class)
-                    .hasMessageContaining("Invalid credentials");
+                    .hasMessageContaining("Sai tài khoản hoặc mật khẩu");
         }
 
         @Test
@@ -173,7 +173,7 @@ class AuthServiceTest {
 
             assertThatThrownBy(() -> authService.login(new LoginCommand("0901234567", "Pass1234")))
                     .isInstanceOf(BaseException.class)
-                    .hasMessageContaining("locked");
+                    .hasMessageContaining("bị khóa");
         }
     }
 }

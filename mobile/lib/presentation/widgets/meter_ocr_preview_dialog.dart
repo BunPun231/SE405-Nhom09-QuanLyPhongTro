@@ -77,7 +77,7 @@ class _MeterOcrPreviewSheetState extends State<_MeterOcrPreviewSheet> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = 'Lỗi nhận diện: ';
+        _error = 'Lỗi nhận diện: $e';
       });
     }
   }
@@ -145,7 +145,7 @@ class _MeterOcrPreviewSheetState extends State<_MeterOcrPreviewSheet> {
           borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
         ),
         padding: const EdgeInsets.fromLTRB(24, 12, 24, 28),
-        child: Column(
+        child: SingleChildScrollView(child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -285,7 +285,7 @@ class _MeterOcrPreviewSheetState extends State<_MeterOcrPreviewSheet> {
                   child: Row(children: [
                     const Icon(Icons.warning_amber_rounded, size: 16, color: AppColors.danger),
                     const SizedBox(width: 8),
-                    Expanded(child: Text('Chỉ số mới nhỏ hơn chỉ số cũ ()!', style: const TextStyle(fontSize: 12, color: AppColors.danger))),
+                    Expanded(child: Text('Chỉ số mới nhỏ hơn chỉ số cũ (${widget.oldReading!.toStringAsFixed(0)})!', style: const TextStyle(fontSize: 12, color: AppColors.danger))),
                   ]),
                 ),
               ],
@@ -341,7 +341,7 @@ class _MeterOcrPreviewSheetState extends State<_MeterOcrPreviewSheet> {
               ],
             ),
           ],
-        ),
+        )),
       ),
     );
   }
